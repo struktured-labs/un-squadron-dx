@@ -42,9 +42,9 @@ then ours.
 |---|---|---|
 | Stock USA (input) | `231F0F67` | `0b155a54b6134601fc0791252a63ca73efd522667c3d6fd7a44f5b3c500039d7` |
 | After Vitor's FastROM v1.0 | `25BDAF1F` | `10cfc2c04d6b31453db20725749b74a6a7d0a40da506ab15cf42ee5f21299827` |
-| FastROM + rumble | `44BE6FD6` | `68125e8757fcf3ce05e1d8a4598ded74d0c3292cdf611e453281cd076324a5e3` |
-| FastROM + Gamer forced + rumble | `117CEACA` | `d28e134adcf9b25810612d90ebc8174f0a48ffa4a061d5148fe9aeef268ce3b4` |
-| Stock + rumble only (SlowROM) | `65C5B413` | `78296d1b7ac885637a1af254368856fab3817b61989c77f52e02fb0940e687fa` |
+| FastROM + rumble | `7CED6519` | `d44887700243b9e4f18976a72fd88aa5dda2a23dbba301f83d3a2bc5a795bf42` |
+| FastROM + Gamer forced + rumble | `16183090` | `df9c32e60d9a9fc5b621de4210ea1c9b9d0dc2c817a106feb03f2d054335c5e8` |
+| Stock + rumble only (SlowROM) | `8A8540B2` | `54588adf6ddcba2d160ca705348cca999087d8e2fa3307a640ae3948667de335` |
 
 ## Rumble
 
@@ -68,8 +68,12 @@ a running pulse):
 | 5 | Player shot down | `$04:E1EE` |
 
 The frame step runs at `$00:836D` (end of NMI). Code lives in a unused tail of
-bank `$09` (`$89:FD40`). Pause cancels rumble. Continuous rumble is capped, and
-levels are floored/capped so a RumbleShock motor on a SNES Jr actually starts.
+bank `$09` (`$89:FD40`). Pause cancels rumble. Attract/demo playback is gated
+on `$00A7` (non-zero in the intro/title/demo loop, 0 in a real game): no new
+pulses, and any active pulse is cancelled with off packets, including the frame
+after `$00A7` clears so Start cannot leave a motor running. Continuous rumble is
+capped, and levels are floored/capped so a RumbleShock motor on a SNES Jr actually
+starts.
 
 ## Gamer-forced variant
 
@@ -110,6 +114,9 @@ Headless Mesen2 under a private Xvfb (no GUI on the host display):
 - A separate no-cheat run confirmed the death pulse, then silence on the
   following menus.
 - The Gamer-forced rumble ROM boots to stage 1 with difficulty 3.
+- Attract/demo: idling on the title through several demo cycles produces zero
+  rumble packets, even though the demo still fires specials and explosions.
+  Pressing Start out of a demo leaves no pulse running.
 
 ### Known gaps
 

@@ -21,6 +21,10 @@
 ;;   4 player hit (energy lost, DANGER)             $04:E1D5 (LDA #$04 / STA $1030)
 ;;   5 player shot down                             $04:E1EE (LDA #$01 / STA $00AB)
 ;; Paused ($00A9 bit 7): pulse cancelled, off packets sent, new events ignored.
+;; Attract/demo ($00A7 non-zero; the game itself tests this as zero vs non-zero — it is
+;; $88 through the intro/title/demo loop, set at $00:9016, and 0 during a real game,
+;; cleared at $00:AED8): same cancel + off-packet flush, including the frame after
+;; $00A7 drops so Start cannot leave a pulse running into the next screen.
 
 lorom
 
@@ -38,6 +42,7 @@ lorom
 !R_TMP  = !R+11             ; scratch (rum_limit)
 !R_TICK = !R+12             ; frame steps run (mod 256, tests)
 !R_LEFT = !R+13             ; frames left in the current envelope pair
+!R_DEMO = !R+14             ; 1 while attract/demo is (or just was) active, for leave flush
 !RUM_CAP = 90               ; hard max continuous rumble (frames)
 !RUM_ACC = 240              ; bucket limit (= 120 frames net rumble in a short window)
 !RUM_CDN = 30               ; cooldown frames
@@ -45,6 +50,7 @@ lorom
 !JOY0   = $004016
 !HVBJOY = $004212
 !PAUSE  = $7E00A9           ; bit 7 set while the game is paused
+!DEMO   = $7E00A7           ; non-zero during attract/intro/title/demo; 0 in a real game
 
 !EV_SPECIAL = 1
 !EV_MEGA    = 2
@@ -161,7 +167,7 @@ h_sfx:                      ; A8 X8, A = sound id (panned SFX enqueue)
 ;; ---- state ----
 rum_init:
     lda #$00
-    ldx #13
+    ldx #14
 -   sta.l !R,x
     dex
     bpl -
@@ -204,6 +210,8 @@ rum_start:
     jsr rum_init
 +   lda.l !PAUSE
     bmi .drop
+    lda.l !DEMO
+    bne .drop
     lda.l !R_CD
     beq +
     lda #!RUM_CDN           ; still firing during the cooldown: keep it up
@@ -252,6 +260,10 @@ rum_tick:
     sta.l !R_CD
 +   lda.l !PAUSE            ; paused: cancel, finish with off packets
     bmi .idle
+    lda.l !DEMO             ; attract/demo: same, and remember for a one-frame flush
+    bne .demo
+    lda.l !R_DEMO
+    bne .demo_leave
     lda.l !R_POS
     beq .idle
     tax
@@ -292,6 +304,15 @@ rum_tick:
     sta.l !R_ACC
     lda #!RUM_CDN
     sta.l !R_CD
+    bra .idle
+.demo:
+    lda #1
+    sta.l !R_DEMO
+    bra .idle
+.demo_leave:
+    lda #0
+    sta.l !R_DEMO
+    ; fall through: this frame still cancels and sends off packets
 .idle:
     lda #0
     sta.l !R_ON

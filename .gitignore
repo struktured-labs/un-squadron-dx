@@ -1,0 +1,14 @@
+# Copyrighted ROMs and rebuild output are never committed.
+roms/*.sfc
+roms/*.smc
+roms/*.zip
+# User-supplied third-party patches (e.g. Vitor Vilela's FastROM BPS)
+roms/*.bps
+roms/*.ips
+build/
+out/
+# Optional local asar binary (LGPL-3+); install asar 1.91 separately
+tools/bin/
+*.tmp
+__pycache__/
+.DS_Store

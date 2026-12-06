@@ -1,0 +1,128 @@
+# U.N. Squadron DX
+
+Rumble support for *U.N. Squadron* (SNES, Capcom 1991), built on Vitor Vilela's
+public **FastROM v1.0** patch, plus an optional "Gamer forced" difficulty lock.
+
+This repository ships **patches only**. It does not include the original game or
+the FastROM patch.
+
+## Credits
+
+- **Vitor Vilela** — FastROM patch that removes most of the original game's
+  slowdown: [VitorVilela7/fastrom](https://github.com/VitorVilela7/fastrom)
+  (U.N. Squadron patch v1.0, project release v1.40). Apply his patch first.
+- **struktured labs** — rumble, the Gamer-forced option, build tools, and tests.
+- Original game © Capcom.
+
+## Which patch to use
+
+You need an unheadered **U.N. Squadron (USA)** ROM (1,048,576 bytes).
+
+1. Apply Vitor's FastROM BPS (`un-squadron.bps` from
+   [fastrom v1.40](https://github.com/VitorVilela7/fastrom/releases/tag/v1.40)).
+2. Apply one of the patches below, on top of that FastROM ROM.
+
+| Patch | Apply to | Result |
+|---|---|---|
+| `patches/un-squadron-rumble_for-fastrom.ips` / `.bps` | FastROM ROM | FastROM + rumble |
+| `patches/un-squadron-gamer-rumble_for-fastrom.ips` / `.bps` | FastROM ROM | FastROM + Gamer forced + rumble |
+| `patches/un-squadron-gamer_for-fastrom.ips` / `.bps` | FastROM ROM | FastROM + Gamer forced, no rumble |
+| `patches/un-squadron-rumble-slowrom_for-stock.ips` / `.bps` | stock USA ROM | rumble only (original SlowROM speed) |
+
+IPS and BPS are equivalent; use whichever your patcher supports (Flips, beat, etc.).
+
+**FastROM + rumble in one step from the stock ROM** is not shipped here. Vitor's
+FastROM repository does not include a license, so this project does not
+redistribute his patch or a derived combined patch. Apply his patch yourself,
+then ours.
+
+## Expected checksums (CRC32)
+
+| ROM | CRC32 | SHA256 |
+|---|---|---|
+| Stock USA (input) | `231F0F67` | `0b155a54b6134601fc0791252a63ca73efd522667c3d6fd7a44f5b3c500039d7` |
+| After Vitor's FastROM v1.0 | `25BDAF1F` | `10cfc2c04d6b31453db20725749b74a6a7d0a40da506ab15cf42ee5f21299827` |
+| FastROM + rumble | `44BE6FD6` | `68125e8757fcf3ce05e1d8a4598ded74d0c3292cdf611e453281cd076324a5e3` |
+| FastROM + Gamer forced + rumble | `117CEACA` | `d28e134adcf9b25810612d90ebc8174f0a48ffa4a061d5148fe9aeef268ce3b4` |
+| Stock + rumble only (SlowROM) | `65C5B413` | `78296d1b7ac885637a1af254368856fab3817b61989c77f52e02fb0940e687fa` |
+
+## Rumble
+
+Protocol: Limited Run Games "SNES Rumble" (sentry `$72`, then a level byte;
+high nibble = strong motor, low nibble = weak). Port 1 only. Same approach as
+Trinea DX and the River City Ransom SNES port.
+
+**Hardware:** a rumble-capable pad on a SNES / SNES Jr, or the MiSTer SNES core
+with rumble support (SNES_20260325 or later, including SNES_20260603). A
+standard pad has no pin-6 line, so the extra writes are ignored.
+
+**Triggers** (higher rank replaces a lower one; the same event does not restart
+a running pulse):
+
+| Rank | Event | Hook |
+|---|---|---|
+| 1 | Special weapon fired (bombs, missiles, …) | `$04:E7BC` (ammo spent) |
+| 2 | Mega Crush fired (weapon type `$0A`) | `$04:E7BC` |
+| 3 | Big explosion (boss / large-enemy death sound `$43`) | `$03:FDE2` |
+| 4 | Player hit (energy lost, DANGER) | `$04:E1D5` |
+| 5 | Player shot down | `$04:E1EE` |
+
+The frame step runs at `$00:836D` (end of NMI). Code lives in a unused tail of
+bank `$09` (`$89:FD40`). Pause cancels rumble. Continuous rumble is capped, and
+levels are floored/capped so a RumbleShock motor on a SNES Jr actually starts.
+
+## Gamer-forced variant
+
+U.N. Squadron has a hidden fourth difficulty, **GAMER** (value 3 in `$7EFFD6` /
+`$B0`). The Gamer-forced patches lock it on:
+
+- `$00:B15E` and `$00:C431`: `LDA $7EFFD6` → `LDA #$03`
+- `$00:C23F` and `$00:C258`: options inc/dec `AND #$03` → `LDA #$03`
+
+This is a 10-byte change on top of FastROM (plus the header checksum). It
+matches the `U.N. Squadron (USA) (FastROM, Gamer forced).sfc` build (CRC32
+`825C4169`) used in earlier play.
+
+## Building from source
+
+You need [Asar](https://github.com/RPGHacker/asar) 1.91 on your `PATH` (or set
+`ASAR` to the binary), Python 3, and your own stock USA ROM.
+
+```text
+# place the stock ROM and Vitor's FastROM BPS (names may vary) in roms/:
+#   roms/U.N. Squadron (USA).sfc
+#   roms/fastrom-v1.0-vitorvilela.bps   # or un-squadron.bps; or pass --fastrom-bps
+python3 tools/build.py
+```
+
+`build/` gets the patched ROMs (not committed). `patches/` gets the IPS/BPS
+files this repo ships, plus combined stock-to-FastROM+rumble patches under
+`build/patches/` for local use only (not published; see licensing note above).
+
+## Tests
+
+Headless Mesen2 under a private Xvfb (no GUI on the host display):
+
+- Stage 1 through the first boss: special, Mega Crush, big explosions, and hits
+  all fire the expected rumble packets (MiSTer-style decode). No rumble on the
+  title, intro, shop, or pause screens. Off packets follow each pulse. FastROM
+  lag-frame rate is unchanged with rumble added (0.1% vs 1.1% on stock).
+- A separate no-cheat run confirmed the death pulse, then silence on the
+  following menus.
+- The Gamer-forced rumble ROM boots to stage 1 with difficulty 3.
+
+### Known gaps
+
+- Stages 2+ have not been scripted. Other bosses are expected to use the same
+  `$43` explosion sound, but that is unverified.
+- Ordinary small-enemy kills (sound `$2c`) do not rumble, to avoid constant
+  buzzing in a shooter.
+- Rumble has been verified in emulator (bus decode + RAM state) and the ROM has
+  been loaded on a rumble-capable MiSTer SNES core, but it has not yet been
+  felt on a physical SNES Jr / MiSTer pad.
+
+## License
+
+The code and patches in this repository are MIT. See `LICENSE`. The original
+game and Vitor Vilela's FastROM patch are not covered by that license and are
+not included.

@@ -1,0 +1,13 @@
+dofile(os.getenv("UNS_LIB")) dofile(os.getenv("UNS_DIR").."/boot.lua")
+local function dump(n) local h=io.open(OUT.."/"..n..".bin","wb") local t={} for a=0,0x1FFF do t[#t+1]=string.char(rd(a)) end h:write(table.concat(t)) h:close() end
+run(function()
+  bootToStage()
+  step(60) dump("a0") shot("a0")
+  press("b", 3, 30) dump("a1") shot("a1")
+  step(150) dump("a2")
+  press("b", 3, 30) dump("a3") shot("a3")
+  step(150)
+  press("x", 3, 30) dump("a4") shot("a4")
+  press("b", 3, 30) dump("a5") shot("a5")
+  step(20) shot("a6") step(20) shot("a7")
+end)

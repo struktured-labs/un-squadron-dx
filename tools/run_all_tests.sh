@@ -1,0 +1,41 @@
+#!/bin/bash
+# usage: tools/run_all_tests.sh [OUTROOT]
+# Every headless test on the shipped DX ROMs (build/, from tools/build.py), in parallel. Prints one PASS/FAIL line per
+# test and the first FAIL lines; exit 0 only if all pass. Logs: OUTROOT/<rom>/<test>/script.log (+ screenshots).
+set -u
+OUT=${1:-tmp/alltests}
+R=build/un-squadron-fastrom-rumble-opt.sfc
+G=build/un-squadron-fastrom-gamer-rumble-opt.sfc
+rm -rf "$OUT"
+job() { # tag rom script [ENV=VAL ...]
+  local tag=$1 rom=$2 script=$3; shift 3
+  ( env "$@" UNS_RAM=${UNS_RAM:-AllZeros} tools/run_mesen.sh "$rom" "$script" "$OUT/$tag" 1800 >/dev/null 2>&1 ) &
+}
+for rt in R G; do
+  rom=${!rt}
+  job $rt/rumble-stage $rom test/rumble.lua UNS_SCENARIO=stage
+  job $rt/attract      $rom test/attract.lua
+  job $rt/pause        $rom test/pause.lua
+  for c in skip legit tap stage attract; do job $rt/cargoskip-$c $rom test/cargoskip.lua UNS_CASE=$c UNS_BOT=heavy; done
+  for c in menu flight; do job $rt/lrsel-$c $rom test/lrsel.lua UNS_CASE=$c; done
+done
+job R/rumble-death $R test/rumble.lua UNS_SCENARIO=death
+job R/perf $R test/perf.lua
+job G/boot-gamer $G test/boot_gamer.lua
+wait
+rc=0
+for d in $(find "$OUT" -mindepth 2 -maxdepth 2 -type d | sort); do
+  f=$d/script.log; t=${d#$OUT/}
+  dl=$(command grep -a 'DONE fails=' "$f" 2>/dev/null | tail -1)
+  if echo "$dl" | command grep -q 'fails=0 '; then
+    echo "PASS $t $(command grep -a -o 'PERF.*' "$f" | head -1)"
+  else
+    echo "FAIL $t ${dl:-no DONE line ($(tail -1 $d/log.txt 2>/dev/null))}"; command grep -a 'FAIL\|SCRIPT ERROR' "$f" 2>/dev/null | head -4 | sed 's/^/    /'; rc=1
+  fi
+done
+for rt in R G; do
+  a=$(command grep -a 'REWARD skip' $OUT/$rt/cargoskip-skip/script.log | sed 's/.*bonus \(\S*\) nobonus \(\S*\) score\(\S*\) money\(\S*\).*/\1 \2 \3 \4/')
+  b=$(command grep -a 'REWARD legit' $OUT/$rt/cargoskip-legit/script.log | sed 's/.*bonus \(\S*\) nobonus \(\S*\) score\(\S*\) money\(\S*\).*/\1 \2 \3 \4/')
+  if [ -n "$a" ] && [ "$a" = "$b" ]; then echo "PASS $rt/cargoskip-reward skip=legit: $a"; else echo "FAIL $rt/cargoskip-reward skip '$a' legit '$b'"; rc=1; fi
+done
+exit $rc

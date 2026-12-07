@@ -165,7 +165,7 @@ through the boss kill. It fires the vulcan at the maximum rate, a special every
 24 frames and Mega Crush every 6 s (test-only ammo refill and God mode), and it
 steers next to the enemy with the most HP. The table shows each stage's worst
 600-game-frame window by stock lag, measured on the same game frames in every
-build. The State hashes every 60 game frames (2,714 checkpoints) were identical
+build. State hashes every 60 game frames (2,714 checkpoints) were identical
 in all builds, so every build played exactly the same fight. Cell: lag % / max
 CPU load / longest slowdown run (consecutive game frames that each dropped a
 frame).

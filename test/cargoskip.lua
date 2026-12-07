@@ -46,7 +46,10 @@ run(function()
   check("in stage", rd(0xA8) == 0x88, string.format("AF=%02x", rd(0xAF)))
   if CASE == "legit" then
     local i = 0
-    while rd(0xAB) == 0 and rd(0xA8) == 0x88 and gf < 9000 do i = i + 1 for f = 1, 30 do botFrame(i, f) if rd(0xAB) ~= 0 then break end step() end end
+    -- TEST ONLY: cargo HP held at 1 so the bot's shots destroy all three through the game's own kill path even on
+    -- GAMER difficulty (the reference is the reward of a full clear, not the bot's skill)
+    local function weak() for s = 0x0FC0, 0x1FC0, 0x40 do if rd(s) & 0x80 ~= 0 and rd(s + 1) == 0x64 and rd(s + 2) == 0xC7 and rd(s + 8) > 1 then wr(s + 8, 1) end end end
+    while rd(0xAB) == 0 and rd(0xA8) == 0x88 and gf < 9000 do i = i + 1 for f = 1, 30 do weak() botFrame(i, f) if rd(0xAB) ~= 0 then break end step() end end
     check("legit: mission over by destroying the cargo", rd(0xB2) == 0 and rd(0x14F0) == 0 and not ctrlAlive(), string.format("B2=%02x 14F0=%02x clock %s", rd(0xB2), rd(0x14F0), clock()))
     results("legit")
   elseif CASE == "skip" then

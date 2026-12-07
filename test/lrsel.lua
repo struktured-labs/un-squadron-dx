@@ -82,6 +82,12 @@ else
     -- X still works when ON
     tap("x")
     check("ON: X (stock CHANGE) still works", rd(0xD4) == 2, string.format("D4=%d", rd(0xD4)))
+    -- R and X in the same frame: one step, one HUD update, one sound (L/R wins, CHANGE is not applied on top)
+    do local h0, s0 = hud, snd held = {r = true, x = true} step(3) held = {} step(12)
+      check("ON: R + X together move exactly one step", rd(0xD4) == 4 and hud - h0 == 1 and snd - s0 == 1,
+        string.format("D4=%d h%d s%d", rd(0xD4), hud - h0, snd - s0)) end
+    tap("l")
+    check("ON: back to slot 2", rd(0xD4) == 2, string.format("D4=%d", rd(0xD4)))
     tap("l")
     -- fire and special still work
     local shots = 0

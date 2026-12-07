@@ -2,7 +2,8 @@
 --   bootToNode(node): title -> player Shin -> world map; when the map task reads the chosen node ($80:B356,
 --   LDX $0F1E) we overwrite $0F1E with `node`, so any of the 14 map nodes can be played first.
 --   node -> stage id ($AF): 0:00 1:02 2:03 3:04 4:05 5:07 6:06 7:01 8:08 9:0A 10-13:09 (convoy / supply trucks)
---   Money is poked to 999,900 before the shop; the shop buys the same weapons as boot.lua.
+--   Money gets $99 poked into $D6 and $D7 before the shop (money is BCD $D7-$D9; the scenes keep this exact poke so
+--   replays stay identical); the shop buys the same weapons as boot.lua.
 FORCE_NODE = nil
 hookBoth(0x00, 0xB356, function() if FORCE_NODE then wr(0x0F1E, FORCE_NODE) end end)
 function bootToNode(node, shopSeq)

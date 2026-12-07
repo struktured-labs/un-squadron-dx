@@ -73,8 +73,8 @@ org $80FEA0
 lr_flight:                  ; $00:FCBA, m8 x8, D = 0 (stage task)
     jsl lr_cycle            ; C = 1: L/R changed the selection (HUD already updated)
     bcc +
-    lda #$3A                ; the stock selector's sound
-    jsr.w $8709
+    lda #$3A                ; the stock selector's sound; done for this frame (no second change from CHANGE)
+    jmp.w $8709
 +   ldx.b $D4               ; the stock selector, unchanged
     bmi +
     jmp.w $FCBE
@@ -113,6 +113,9 @@ lr_xdisp:                   ; EXIT row input (was $00:C40C)
     bne lr_row              ; up -> LR CHANGE row (was SOUND MODE)
     jmp.w $C419             ; start / buttons (A = $9F)
 lr_row:                     ; the new row, same shape as the SOUND MODE row ($00:C3CB)
+    ; VRAM queue budget ($0400+$6E, 8-bit index = 256 bytes per frame): each value draw is 20 bytes. $C52B now
+    ; issues 10 (200 B); the worst frame (CONTROL PAD rows: $C52B + 2 draws) is 240 B, the init frame 196 B.
+    ; Do not add more text to this screen without re-counting.
     jsr.w $C52B             ; every row in the normal colour (ours included, lr_redraw)
     lda #$24
     jsl lr_value            ; ours highlighted
@@ -132,6 +135,7 @@ lr_row:                     ; the new row, same shape as the SOUND MODE row ($00
     beq .wait
     lda.l !LR_ON
     eor #$01
+    and #$01                ; only 0 / 1 are ever stored
     sta.l !LR_ON
     lda #$24
     jsl lr_value
@@ -155,6 +159,7 @@ lr_cycle:                   ; JSL from lr_flight, m8 x8, D = 0. C = 1 if L/R sel
     tya
     sta.l !LR_PREV
     lda.l !LR_ON
+    and #$01
     beq .no
     lda.b $A7               ; attract / demo
     bne .no
@@ -230,6 +235,7 @@ lr_value:                   ; A = attribute ($24 highlighted, $28 normal): "ON" 
     pha
     ldy.w #lr_s_off
     lda.l !LR_ON
+    and #$01
     beq +
     ldy.w #lr_s_on
 +   pla

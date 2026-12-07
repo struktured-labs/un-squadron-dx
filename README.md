@@ -159,6 +159,39 @@ above 1.0 a frame is dropped. Stage 1's remaining 0.30% of all frames are
 the stage-clear transition (a load, not gameplay), and they are the same on
 every build.
 
+**Boss fights and the busiest scenes** (`test/bossfight.lua`, `tools/bossfight.sh`,
+`tools/bossfight_table.py`). An aggressive bot plays every stage from the start
+through the boss kill. It fires the vulcan at the maximum rate, a special every
+24 frames and Mega Crush every 6 s (test-only ammo refill and God mode), and it
+steers next to the enemy with the most HP. The table shows each stage's worst
+600-game-frame window by stock lag, measured on the same game frames in every
+build. The State hashes every 60 game frames (2,714 checkpoints) were identical
+in all builds, so every build played exactly the same fight. Cell: lag % / max
+CPU load / longest slowdown run (consecutive game frames that each dropped a
+frame).
+
+| Stage (worst window) | Stock | FastROM | FastROM + rumble | **DX** | Stock, GAMER | Gamer + rumble | **Gamer DX** |
+|---|---|---|---|---|---|---|---|
+| 03 armored train | 23.7% / 1.32 / 71 | 4.9% / 1.11 / 17 | 5.5% / 1.12 / 17 | **0% / 0.76 / 0** | 22.5% / 1.19 / 34 | 0.2% / 1.01 / 1 | **0% / 0.69 / 0** |
+| 07 gunship | 23.6% / 1.29 / 53 | 2.3% / 1.08 / 4 | 3.4% / 1.09 / 5 | **0% / 0.65 / 0** | 25.6% / 1.27 / 67 | 3.7% / 1.07 / 5 | **0% / 0.66 / 0** |
+| 02 dome fortress | 21.5% / 1.40 / 54 | 7.4% / 1.18 / 22 | 8.4% / 1.22 / 23 | **0% / 0.82 / 0** | 23.2% / 1.35 / 68 | 6.0% / 1.14 / 15 | **0% / 0.78 / 0** |
+| 06 battleship | 16.2% / 1.21 / 31 | 0.7% / 1.02 / 1 | 0.8% / 1.05 / 2 | **0% / 0.75 / 0** | 13.9% / 1.15 / 13 | 0% / 0.97 / 0 | **0% / 0.69 / 0** |
+| 0A submarine | 13.7% / 1.25 / 60 | 1.3% / 1.05 / 4 | 2.1% / 1.08 / 6 | **0% / 0.78 / 0** | 17.1% / 1.52 / 52 | 11.1% / 1.29 / 34 | **0% / 0.86 / 0** |
+| 04 stealth bomber | 9.8% / 1.40 / 39 | 5.4% / 1.18 / 21 | 5.5% / 1.19 / 22 | **0% / 0.83 / 0** | 15.1% / 1.24 / 61 | 1.5% / 1.05 / 3 | **0% / 0.76 / 0** |
+| 05 laser cave | 7.3% / 1.27 / 42 | 0.8% / 1.06 / 3 | 1.3% / 1.07 / 3 | **0% / 0.71 / 0** | 19.7% / 1.28 / 45 | 4.0% / 1.08 / 7 | **0% / 0.73 / 0** |
+| 08 sky fighters | 5.2% / 1.18 / 9 | 0% / 0.99 / 0 | 0% / 0.99 / 0 | **0% / 0.68 / 0** | 7.3% / 1.27 / 25 | 1.2% / 1.07 / 2 | **0% / 0.74 / 0** |
+| 01 flying wing | 2.9% / 1.09 / 12 | 0% / 0.92 / 0 | 0% / 0.94 / 0 | **0% / 0.66 / 0** | 6.3% / 1.16 / 34 | 0% / 0.99 / 0 | **0% / 0.66 / 0** |
+| 00 stage 1, tank | 1.6% / 1.06 / 2 | 0% / 0.89 / 0 | 0% / 0.90 / 0 | **0% / 0.63 / 0** | 4.8% / 1.10 / 6 | 0% / 0.94 / 0 | **0% / 0.67 / 0** |
+| 09 convoy | 0.2% / 1.02 / 1 | 0% / 0.85 / 0 | 0% / 0.86 / 0 | **0% / 0.59 / 0** | 0.3% / 1.02 / 1 | 0% / 0.86 / 0 | **0% / 0.58 / 0** |
+
+Over all 11 stages together, the DX build has 0 lag frames in either
+difficulty. Its highest single-frame CPU load is 0.83 of a frame at normal
+difficulty and 0.87 on GAMER (FastROM + rumble: 1.23 and 1.29; stock: 1.44
+and 1.52). The longest run of consecutive lag frames is always 1 on every
+build, because the game never misses two NMIs in a row. Slowdown shows up as
+runs of half-speed game frames, which the last number counts. Measured on
+Mesen2's cycle-accurate core, not on hardware.
+
 CPU time by routine (share of all CPU cycles, idle included; stage 03,
 3,000 game frames, `tools/hotspots.sh`):
 

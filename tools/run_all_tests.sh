@@ -16,8 +16,12 @@ for rt in R G; do
   job $rt/rumble-stage $rom test/rumble.lua UNS_SCENARIO=stage
   job $rt/attract      $rom test/attract.lua
   job $rt/pause        $rom test/pause.lua
-  for c in skip legit tap stage attract; do job $rt/cargoskip-$c $rom test/cargoskip.lua UNS_CASE=$c UNS_BOT=heavy; done
-  for c in menu flight; do job $rt/lrsel-$c $rom test/lrsel.lua UNS_CASE=$c; done
+  for c in skip cancel legit tap stage attract; do job $rt/cargoskip-$c $rom test/cargoskip.lua UNS_CASE=$c UNS_BOT=heavy; done
+  job $rt/lrsel-flight $rom test/lrsel.lua UNS_CASE=flight
+  job $rt/options-menu $rom test/options.lua UNS_CASE=menu
+  job $rt/firemode $rom test/firemode.lua
+  for m in on off; do job $rt/rumble-$m $rom test/rumble_option.lua UNS_RUMBLE=$m UNS_BOT=heavy; done
+  for m in 0 1 2; do job $rt/firedemo-$m $rom test/firemode.lua UNS_DEMO=$m; done
 done
 job R/rumble-death $R test/rumble.lua UNS_SCENARIO=death
 job R/perf $R test/perf.lua
@@ -37,5 +41,11 @@ for rt in R G; do
   a=$(command grep -a 'REWARD skip' $OUT/$rt/cargoskip-skip/script.log | sed 's/.*bonus \(\S*\) nobonus \(\S*\) score\(\S*\) money\(\S*\).*/\1 \2 \3 \4/')
   b=$(command grep -a 'REWARD legit' $OUT/$rt/cargoskip-legit/script.log | sed 's/.*bonus \(\S*\) nobonus \(\S*\) score\(\S*\) money\(\S*\).*/\1 \2 \3 \4/')
   if [ -n "$a" ] && [ "$a" = "$b" ]; then echo "PASS $rt/cargoskip-reward skip=legit: $a"; else echo "FAIL $rt/cargoskip-reward skip '$a' legit '$b'"; rc=1; fi
+done
+for rt in R G; do   # attract / demo gate of FIRE MODE: the same shot count in NORMAL / TURBO / AUTO
+  a=$(command grep -a -o 'DEMO mode 0 shots [0-9]*' $OUT/$rt/firedemo-0/script.log | awk '{print $5}')
+  b=$(command grep -a -o 'DEMO mode 1 shots [0-9]*' $OUT/$rt/firedemo-1/script.log | awk '{print $5}')
+  c=$(command grep -a -o 'DEMO mode 2 shots [0-9]*' $OUT/$rt/firedemo-2/script.log | awk '{print $5}')
+  if [ -n "$a" ] && [ "$a" = "$b" ] && [ "$a" = "$c" ]; then echo "PASS $rt/firedemo-compare demo shots NORMAL=$a TURBO=$b AUTO=$c"; else echo "FAIL $rt/firedemo-compare '$a' '$b' '$c'"; rc=1; fi
 done
 exit $rc

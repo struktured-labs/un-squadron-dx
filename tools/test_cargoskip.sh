@@ -3,7 +3,7 @@
 # Prints PASS/FAIL per case, the first FAIL lines, and compares the skip reward with a legitimate full clear.
 set -u
 ROM=$1; OUT=${2:-tmp/cargoskip}
-CASES="skip legit tap stage attract"
+CASES="skip cancel legit tap stage attract"
 for c in $CASES; do ( UNS_CASE=$c UNS_BOT=heavy UNS_RAM=AllZeros tools/run_mesen.sh "$ROM" test/cargoskip.lua $OUT/$c 1500 >/dev/null 2>&1 ) & done
 wait
 rc=0

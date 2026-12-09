@@ -49,6 +49,10 @@ lorom
 !WRIO   = $004201
 !JOY0   = $004016
 !HVBJOY = $004212
+if defined("RUMBLE_ROW")
+!RUM_OFF = $7EF816          ; DX options row RUMBLE (asm/lrsel.asm): 1 = muted, 0 = on (the default; Trinea DX also keeps
+                            ; an inverted "rumble off" bit so a blank / default state means rumble on)
+endif
 !PAUSE  = $7E00A9           ; bit 7 set while the game is paused
 !DEMO   = $7E00A7           ; non-zero during attract/intro/title/demo; 0 in a real game
 
@@ -212,6 +216,11 @@ rum_start:
     bmi .drop
     lda.l !DEMO
     bne .drop
+if defined("RUMBLE_ROW")
+    lda.l !RUM_OFF
+    cmp #$01
+    beq .drop               ; muted by the options row: no new pulse
+endif
     lda.l !R_CD
     beq +
     lda #!RUM_CDN           ; still firing during the cooldown: keep it up
@@ -259,7 +268,18 @@ rum_tick:
     dec
     sta.l !R_CD
 +   lda.l !PAUSE            ; paused: cancel, finish with off packets
+if defined("RUMBLE_ROW")
+    bpl +                   ; (out of short-branch range with the mute check below)
+    jmp .idle
++
+else
     bmi .idle
+endif
+if defined("RUMBLE_ROW")
+    lda.l !RUM_OFF          ; muted by the options row: same as paused (a pulse running when the row is switched
+    cmp #$01                ; OFF is cancelled and the two off packets go out; otherwise nothing is ever written)
+    beq .idle
+endif
     lda.l !DEMO             ; attract/demo: same, and remember for a one-frame flush
     bne .demo
     lda.l !R_DEMO

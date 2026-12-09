@@ -33,12 +33,12 @@ def fix_checksum(d):
     return bytes(d)
 
 
-def asar(base, out, asms=('rumble.asm',)):
+def asar(base, out, asms=('rumble.asm',), defs=()):
     """Assemble asm/<name> files (in order) onto `base`; write `out` (checksum fixed) and return its bytes."""
     tmp = out + '.tmp'
     open(tmp, 'wb').write(base)
     for a in asms:
-        r = subprocess.run([ASAR, '--no-title-check', '--fix-checksum=off', os.path.join(ROOT, 'asm', a), tmp], capture_output=True, text=True)
+        r = subprocess.run([ASAR] + ['-D' + x for x in defs] + ['--no-title-check', '--fix-checksum=off', os.path.join(ROOT, 'asm', a), tmp], capture_output=True, text=True)
         sys.stdout.write(r.stdout)
         if r.returncode:
             sys.stderr.write(r.stdout + r.stderr)
@@ -204,10 +204,17 @@ def main():
     emit('un-squadron-gamer_for-fastrom', fast, gf_fast)
     emit('un-squadron-fastrom-gamer-rumble_for-stock', stock, gf, subdir='build/patches')
     # DX extras layer ("opt"): performance pass (asm/opt.asm), convoy-mission skip (asm/cargoskip.asm) and the
-    # L/R special-weapon cycling option (asm/lrsel.asm, default OFF). Disjoint from rumble and the Gamer sites.
-    EXTRAS = ('opt.asm', 'cargoskip.asm', 'lrsel.asm')
+    # options layer (asm/lrsel.asm: LR CHANGE default ON, FIRE MODE, RUMBLE rows) and the DX default controls (asm/dxdefaults.asm). Disjoint from rumble and the Gamer sites.
+    EXTRAS = ('opt.asm', 'cargoskip.asm', 'dxdefaults.asm', 'lrsel.asm')
     fo = asar(fast, os.path.join(ROOT, 'build', 'un-squadron-fastrom-opt.sfc'), EXTRAS)
-    fro = asar(fast, os.path.join(ROOT, 'build', 'un-squadron-fastrom-rumble-opt.sfc'), ('rumble.asm',) + EXTRAS)
+    # RUMBLE_ROW: the options screen gets a RUMBLE ON/OFF row and rumble.asm honours it (default ON)
+    fro = asar(fast, os.path.join(ROOT, 'build', 'un-squadron-fastrom-rumble-opt.sfc'), ('rumble.asm',) + EXTRAS, defs=('RUMBLE_ROW=1',))
+    # Equivalence references (tools/equiv.sh): the same ROMs with only the DX default controls, none of the speed
+    # work / options rows / fire mode, so every difference seen in a replay is the performance layer.
+    os.makedirs(os.path.join(ROOT, 'build', 'ref'), exist_ok=True)
+    ref_f = asar(fast, os.path.join(ROOT, 'build', 'ref', 'fastrom-defaults.sfc'), ('dxdefaults.asm',))
+    ref_fr = asar(fast, os.path.join(ROOT, 'build', 'ref', 'fastrom-rumble-defaults.sfc'), ('rumble.asm', 'dxdefaults.asm'))
+    open(os.path.join(ROOT, 'build', 'ref', 'fastrom-gamer-rumble-defaults.sfc'), 'wb').write(apply_gamer(ref_fr))
     gfo = apply_gamer(fro)
     open(os.path.join(ROOT, 'build', 'un-squadron-fastrom-gamer-rumble-opt.sfc'), 'wb').write(gfo)
     flr = asar(fast, os.path.join(ROOT, 'build', 'un-squadron-fastrom-lrsel.sfc'), ('lrsel.asm',))

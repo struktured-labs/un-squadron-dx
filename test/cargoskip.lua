@@ -1,15 +1,18 @@
 -- Cargo (convoy) mission skip test (asm/cargoskip.asm). One case per run, UNS_CASE:
---   skip    node 10: play a while, Start held !HOLD game frames -> mission over exactly like a full clear
+--   skip    node 10: play a while, Select held !HOLD (120) game frames in flight -> mission over exactly like a full clear,
+--           indicator screenshots, indicator cleared at the end
+--   cancel  node 10: Select released early clears the indicator and the counter (restarts), Select while paused does nothing
 --   legit   node 10: heavy bot destroys the 3 cargo (reference full clear)
---   tap     node 10: tap pauses / tap unpauses, a 120-frame hold (< !HOLD) does not skip, clock resumes
---   stage   node 0 (stage $00): a 300-frame hold only pauses
---   attract node 10 with $A7 forced non-zero (as in attract/demo): a 300-frame hold does not skip
+--   tap     node 10: Start is a plain pause / unpause (a 400-frame hold never skips)
+--   stage   node 0 (stage $00): a 300-frame Select hold does nothing, a Start hold only pauses
+--   attract node 10 with $A7 forced non-zero (as in attract/demo): a 300-frame Select hold does not skip
 -- Every case logs a REWARD line (bonus table values the results task loaded, score/money delta from mission end to
 -- stage end) that tools/test_cargoskip.sh compares between skip and legit. TEST ONLY cheats: GOD, ammo, $A7 poke.
 GOD = true
 dofile(os.getenv("UNS_DIR").."/glib.lua") dofile(os.getenv("UNS_DIR").."/scene.lua")
 local CASE = os.getenv("UNS_CASE") or "skip"
-local HOLD = tonumber(os.getenv("UNS_HOLD") or "150")
+local HOLD = tonumber(os.getenv("UNS_HOLD") or "120")
+local CSCNT, CSUI = 0x0F810, 0x0F811   -- $7EF810 hold counter, $7EF811 indicator state
 local function bcd(a, n) local s = "" for i = n - 1, 0, -1 do s = s .. string.format("%02x", rd(a + i)) end return s end
 local function clock() return string.format("%02x.%02x.%02x", rd(0x14F3), rd(0x14F2), rd(0x14F1)) end
 local function score() return tonumber(bcd(0xDA, 3)) end
@@ -57,29 +60,53 @@ run(function()
     held = {}
     step(10)
     local cargo0, gfP = cargoLeft(), gf
-    log("press-and-hold Start, cargo alive", cargo0, "14F0", rd(0x14F0))
-    -- held set now applies from the NEXT game frame (gfP + 1); the counter reaches HOLD on frame gfP + HOLD
-    held = {start = true}
+    log("hold SELECT in flight, cargo alive", cargo0, "14F0", rd(0x14F0))
+    check("skip: flying, not paused, indicator off", rd(0xA9) == 0 and rd(CSUI) == 0 and rd(CSCNT) == 0)
+    -- `held` set now applies from the NEXT game frame (gfP + 1); the counter reaches HOLD on frame gfP + HOLD
+    held = {select = true}
     step(2)
-    check("skip: first frame of the hold pauses as usual", rd(0xA9) == 0x88)
-    local c0 = clock()   -- the clock as the pause stopped it (the frame Start went down still ticked)
-    log("clock at pause", c0)
-    step(HOLD - 2)
-    check("skip: no skip after HOLD - 1 held frames", rd(0xAB) == 0 and ctrlAlive() and rd(0xA9) == 0x88, string.format("AB=%02x frames held %d", rd(0xAB), gf - gfP - 1))
+    check("skip: Select does not pause", rd(0xA9) == 0)
+    local c0 = clock()
+    step(40)
+    check("skip: indicator is up while Select is held", rd(CSUI) ~= 0 and rd(CSCNT) == 41, string.format("UI=%02x CNT=%d", rd(CSUI), rd(CSCNT)))
+    shot("skip_indicator_a")
+    step(HOLD - 2 - 40 - 20) step(20) shot("skip_indicator_b")
+    check("skip: no skip after HOLD - 1 held frames", rd(0xAB) == 0 and ctrlAlive() and rd(0xA9) == 0, string.format("AB=%02x frames held %d", rd(0xAB), gf - gfP - 1))
     step(1)
     check("skip: mission over after exactly HOLD held frames", rd(0xAB) == 0x88 and abGf == gfP + HOLD, string.format("AB=%02x frames held %s (HOLD %d)", rd(0xAB), tostring((abGf or 0) - gfP), HOLD))
-    check("skip: unpaused", rd(0xA9) == 0)
-    check("skip: clock controller removed, clock frozen at the time left", not ctrlAlive() and clock() == c0, clock() .. " vs " .. c0)
+    check("skip: indicator cleared, counter 0", rd(CSUI) == 0 and rd(CSCNT) == 0, string.format("UI=%02x CNT=%d", rd(CSUI), rd(CSCNT)))
+    check("skip: clock controller removed, clock frozen at the time left", not ctrlAlive(), clock())
     check("skip: no cargo left, counter 0, B2 0 (bonus)", cargoLeft() == 0 and rd(0x14F0) == 0 and rd(0xB2) == 0, string.format("cargo %d 14F0 %02x B2 %02x", cargoLeft(), rd(0x14F0), rd(0xB2)))
+    local c1 = clock()
     step(30) shot("skip_explosions")
     step(120)
-    check("skip: clock still frozen", clock() == c0, clock())
+    check("skip: clock still frozen", clock() == c1, clock() .. " vs " .. c1)
     held = {}
     results("skip")
-    -- expected: the results task's own tables for stage $09 ($81:9B63 points, $81:9B79 money, BCD word per stage)
     local function rw(a) return emu.read(a, M) + 256 * emu.read(a + 1, M) end
     local exp = string.format("%04x/%04x", rw(0x819B63 + 2 * 9), rw(0x819B79 + 2 * 9))   -- DB = $81 in the results task
     check("skip: full stage-$09 bonus loaded (tables $81:9B63/$81:9B79)", bonus == exp and not noBonus, tostring(bonus) .. " expected " .. exp)
+  elseif CASE == "cancel" then
+    for i = 1, 6 do for f = 1, 30 do botFrame(i, f) step() end end
+    held = {} step(10)
+    held = {select = true} step(100)
+    check("cancel: indicator up after 100 held frames, no skip", rd(CSUI) ~= 0 and rd(CSCNT) == 99 and rd(0xAB) == 0 and ctrlAlive(), string.format("UI=%02x CNT=%d", rd(CSUI), rd(CSCNT)))
+    shot("cancel_up")
+    held = {} step(3)
+    check("cancel: released early -> counter 0, indicator cleared, no skip", rd(CSCNT) == 0 and rd(CSUI) == 0 and rd(0xAB) == 0 and ctrlAlive(), string.format("UI=%02x CNT=%d", rd(CSUI), rd(CSCNT)))
+    step(2) shot("cancel_cleared")
+    do local t = {} for i = 0, 25 do t[#t + 1] = string.format('%02x', emu.read(0x9A92 + i, emu.memType.snesVideoRam)) end log('VRAM text row10', table.concat(t, ' ')) end
+    step(30) shot("cancel_cleared30")
+    held = {select = true} step(100)
+    check("cancel: the counter restarted (100 + 100 never add up)", rd(0xAB) == 0 and ctrlAlive() and rd(CSCNT) == 99)
+    held = {} step(3)
+    -- Select during the pause: nothing
+    press("start", 3, 1)
+    check("cancel: Start pauses as usual", rd(0xA9) == 0x88)
+    held = {select = true} step(HOLD + 60) held = {} step(2)
+    check("cancel: Select while paused does nothing", rd(0xAB) == 0 and ctrlAlive() and rd(CSUI) == 0 and rd(CSCNT) == 0)
+    press("start", 3, 30)
+    check("cancel: Start unpauses as usual", rd(0xA9) == 0)
   elseif CASE == "tap" then
     for i = 1, 4 do for f = 1, 30 do botFrame(i, f) step() end end
     held = {} step(10)
@@ -90,32 +117,27 @@ run(function()
     check("tap: stays paused, clock stopped, no skip", rd(0xA9) == 0x88 and clock() == c0 and rd(0xAB) == 0 and ctrlAlive(), clock())
     press("start", 3, 30)
     check("tap: unpauses, clock runs", rd(0xA9) == 0 and clock() ~= c0 and ctrlAlive(), clock())
-    local c1 = clock()
-    held = {start = true} step(120) held = {} step(1)
-    check("tap: 120-frame hold only pauses", rd(0xA9) == 0x88 and rd(0xAB) == 0 and ctrlAlive())
-    step(200)
-    check("tap: still no skip after release", rd(0xAB) == 0 and ctrlAlive())
+    -- Start is a plain pause again: holding it (even much longer than the old skip hold) never skips
+    held = {start = true} step(400) held = {} step(1)
+    check("tap: a 400-frame Start hold only pauses (no skip)", rd(0xA9) == 0x88 and rd(0xAB) == 0 and ctrlAlive())
     press("start", 3, 30)
     check("tap: unpauses again", rd(0xA9) == 0 and ctrlAlive())
-    -- release + re-hold: the counter restarts (two 100-frame holds while paused never add up)
-    press("start", 3, 1)   -- pause
-    held = {} step(5)
-    held = {start = true} step(100) held = {} step(1)   -- this press unpauses (edge), hold does nothing
-    check("tap: pressing Start while paused unpauses (hold then does nothing)", rd(0xA9) == 0 and rd(0xAB) == 0)
   elseif CASE == "stage" then
     for i = 1, 4 do for f = 1, 30 do botFrame(i, f) step() end end
+    held = {select = true} step(300) held = {} step(30)
+    check("stage: 300-frame Select hold in stage 00 does nothing", rd(0xA9) == 0 and rd(0xAB) == 0 and rd(0xAA) == 0 and rd(0xA8) == 0x88 and rd(CSUI) == 0)
     held = {start = true} step(300) held = {} step(30)
-    check("stage: 300-frame hold in stage 00 only pauses", rd(0xA9) == 0x88 and rd(0xAB) == 0 and rd(0xAA) == 0 and rd(0xA8) == 0x88)
+    check("stage: 300-frame Start hold only pauses", rd(0xA9) == 0x88 and rd(0xAB) == 0 and rd(0xA8) == 0x88)
     press("start", 3, 60)
     check("stage: unpauses, stage goes on", rd(0xA9) == 0 and rd(0xA8) == 0x88 and rd(0xAB) == 0)
   elseif CASE == "attract" then
     for i = 1, 4 do for f = 1, 30 do botFrame(i, f) step() end end
     held = {} step(10)
     local a7 = rd(0xA7)
-    held = {start = true} step(1)
+    held = {select = true} step(1)
     wr(0xA7, 0x88)
     for k = 1, 300 do wr(0xA7, 0x88) step() end
-    check("attract: no skip with $A7 set", rd(0xAB) == 0 and ctrlAlive(), string.format("AB=%02x", rd(0xAB)))
+    check("attract: no skip with $A7 set", rd(0xAB) == 0 and ctrlAlive() and rd(CSUI) == 0, string.format("AB=%02x", rd(0xAB)))
     wr(0xA7, a7) held = {} step(5)
   end
   log("CASE", CASE, "done")

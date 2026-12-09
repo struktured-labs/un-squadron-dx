@@ -1,9 +1,8 @@
--- L/R special-weapon cycling (asm/lrsel.asm). UNS_CASE:
---   menu    title -> OPTION MODE: the new row is reachable (SOUND MODE down / EXIT up), left/right toggles the flag,
---           default OFF; then back to the title and into stage 00 with the flag ON (end to end, no poke)
---   flight  stage 00 with a TEST-ONLY loadout poke: 5 slots [06 . 0A 03(no ammo) 01] -> owned with ammo: 0, 2, 4.
---           R / L / wrap, same side effects as the stock CHANGE (X) press, fire + special still work, OFF = stock,
---           attract gate, CHANGE mapped to R keeps the stock role.
+-- L/R special-weapon cycling (asm/lrsel.asm), in flight. (The options screen has its own test: test/options.lua.)
+--   stage 00 with a TEST-ONLY loadout poke: 5 slots [06 . 0A 03(no ammo) 01] -> owned with ammo: 0, 2, 4.
+--   DX defaults first, no config poke: LR CHANGE ON, CHANGE = R: R = next (stock, one step), L = previous, X nothing.
+--   Then with CHANGE poked to X (the stock default): R / L / wrap, same side effects as the stock CHANGE press, fire +
+--   special still work, OFF = stock, attract gate, CHANGE mapped to R keeps the stock role.
 GOD = true
 dofile(os.getenv("UNS_DIR").."/glib.lua") dofile(os.getenv("UNS_DIR").."/scene.lua")
 local CASE = os.getenv("UNS_CASE") or "flight"
@@ -15,41 +14,6 @@ hookBoth(0x00, 0xCCF9, function() hud = hud + 1 end)
 hookBoth(0x00, 0x8709, function() if (emu.getState()["cpu.a"] & 0xFF) == 0x3A then snd = snd + 1 end end)
 local function tap(b) local h0, s0 = hud, snd press(b, 3, 12) return hud - h0, snd - s0 end
 
-if CASE == "menu" then
-  run(function()
-    step(200) press("start", 4, 30) press("down", 4, 30) press("start", 4, 150)
-    shot("menu_open")
-    check("menu: default OFF", flag() == 0, string.format("%02x", flag()))
-    -- the first input after the screen opens can be swallowed: walk down until the SOUND MODE row's wait loop
-    -- ($00:C3D6) runs, then one more down reaches the new row
-    local soundRow = false
-    emu.addMemoryCallback(function() soundRow = true end, emu.callbackType.exec, 0x80C3D6, 0x80C3D6, emu.cpuType.snes, M)
-    local n = 0
-    while n < 10 do n = n + 1 soundRow = false press("down", 4, 30) if soundRow then break end end
-    check("menu: reached SOUND MODE row", soundRow, n .. " downs")
-    press("down", 4, 30)
-    shot("menu_row")
-    press("right", 4, 30)
-    check("menu: right toggles ON", flag() == 1)
-    shot("menu_on")
-    press("left", 4, 30)
-    check("menu: left toggles OFF", flag() == 0)
-    press("right", 4, 30)
-    press("down", 4, 30) press("up", 4, 30)         -- EXIT and back up
-    press("up", 4, 30) press("down", 4, 30)         -- SOUND MODE and back down
-    check("menu: navigation keeps the value", flag() == 1)
-    shot("menu_on2")
-    local snd0 = rd(0x0FFDD)
-    press("down", 4, 30)                            -- EXIT
-    press("start", 4, 60)                           -- leave the options
-    shot("menu_left")
-    check("menu: sound mode untouched", rd(0x0FFDD) == snd0)
-    press("up", 4, 20)                              -- title cursor back to GAME START
-    bootToNode(0)
-    check("menu: in stage with the flag still ON", rd(0xA8) == 0x88 and flag() == 1, string.format("A8=%02x flag=%02x", rd(0xA8), flag()))
-    finish(#FAIL == 0 and 0 or 1)
-  end)
-else
   run(function()
     bootToNode(0)
     check("in stage", rd(0xA8) == 0x88)
@@ -57,7 +21,21 @@ else
     local ids, ammo = {0x06, 0xFF, 0x0A, 0x03, 0x01}, {50, 0, 9, 0, 5}
     for i = 0, 10 do wr(0xE8 + i, ids[i + 1] or 0xFF) wr(0xDD + i, ammo[i + 1] or 0) end
     wr(0xD4, 0) step(5)
-    log("pad check: L held ->") held = {l = true} step(2) log(string.format("$9B=%02x $9C=%02x", rd(0x9B), rd(0x9C))) held = {} step(5)
+    -- DX defaults, no config poke: CHANGE = R (the stock "next"), LR CHANGE ON so L = previous, X unassigned
+    check("DX defaults: LR CHANGE ON, CHANGE = R", rd(LR) == 1 and rd16(0x0FFDB) == 0x1000, string.format("LR=%02x CHANGE=%04x", rd(LR), rd16(0x0FFDB)))
+    do
+      local seq = {}
+      for _, b in ipairs({"r", "r", "r", "l", "l", "l"}) do local h, s = tap(b) seq[#seq + 1] = string.format("%s%d(h%d s%d)", b, rd(0xD4), h, s) end
+      log("defaults:", table.concat(seq, " "))
+      check("DX defaults: R = next (stock CHANGE, one step, no double with LR), L = previous",
+        table.concat(seq, " ") == "r2(h1 s1) r4(h1 s1) r0(h1 s1) l4(h1 s1) l2(h1 s1) l0(h1 s1)", table.concat(seq, " "))
+      tap("l") tap("l") tap("r") tap("r")
+      local h, s = tap("x")
+      check("DX defaults: X no longer changes the weapon", rd(0xD4) == 0 and h + s == 0, string.format("D4=%d", rd(0xD4)))
+    end
+    -- the sections below test the stock X mapping: test-only poke CHANGE = X (000)
+    wr(0x0FFDB, 0x00) wr(0x0FFDC, 0x40)
+    wr(0xD4, 0) step(5)
     -- stock reference: CHANGE (X) walks 0 -> 2 -> 4 -> 0 with one HUD call + one sound each
     local seq = {}
     for k = 1, 3 do local h, s = tap("x") seq[#seq + 1] = string.format("%d(h%d s%d)", rd(0xD4), h, s) end
@@ -121,4 +99,3 @@ else
     check("unpause still works", rd(0xA9) == 0)
     finish(#FAIL == 0 and 0 or 1)
   end)
-end

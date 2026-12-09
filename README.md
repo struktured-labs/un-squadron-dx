@@ -6,10 +6,14 @@ the **DX extras** layer:
 
 - a **performance pass** that removes the remaining FastROM lag in busy scenes
   without changing gameplay (verified frame by frame against FastROM+rumble);
-- a **convoy-mission skip**: hold Start to end the timed supply-truck mission
-  with the full reward;
-- an optional **L/R special-weapon cycling** setting on the OPTION MODE screen
-  (default OFF).
+- a **convoy-mission skip**: hold Select for 2 seconds to end the timed
+  supply-truck mission with the full reward (a "SKIP" progress bar shows while held);
+- **DX options** on the OPTION MODE screen: **LR CHANGE** (L/R special-weapon
+  cycling, default ON), **FIRE MODE** (NORMAL / TURBO / AUTO, default NORMAL) and
+  **RUMBLE** (ON / OFF, default ON, only in the builds that have rumble);
+- **DX default controls**: Y = shot, B = special, R = next special weapon, L =
+  previous (the stock defaults were B shot, Y special, X next). The button
+  config's special-weapon-change label reads **SP NEXT** instead of CHANGE.
 
 This repository ships **patches only**. It does not include the original game or
 the FastROM patch.
@@ -40,10 +44,10 @@ You need an unheadered **U.N. Squadron (USA)** ROM (1,048,576 bytes).
 | `patches/un-squadron-rumble-opt_for-fastrom.ips` / `.bps` | FastROM ROM | FastROM + rumble + DX extras |
 | `patches/un-squadron-gamer-rumble-opt_for-fastrom.ips` / `.bps` | FastROM ROM | FastROM + Gamer forced + rumble + DX extras |
 | `patches/un-squadron-opt_for-fastrom.ips` / `.bps` | FastROM ROM | FastROM + DX extras, no rumble |
-| `patches/un-squadron-lrsel_for-fastrom.ips` / `.bps` | FastROM ROM | FastROM + L/R cycling option only |
+| `patches/un-squadron-lrsel_for-fastrom.ips` / `.bps` | FastROM ROM | FastROM + DX options layer only |
 
-"DX extras" = performance pass + convoy skip + L/R cycling option (`asm/opt.asm`,
-`asm/cargoskip.asm`, `asm/lrsel.asm`). The extras are FastROM-only (no SlowROM
+"DX extras" = performance pass + convoy skip + DX options and default controls
+(`asm/opt.asm`, `asm/cargoskip.asm`, `asm/lrsel.asm`, `asm/dxdefaults.asm`). The extras are FastROM-only (no SlowROM
 port).
 
 IPS and BPS are equivalent; use whichever your patcher supports (Flips, beat, etc.).
@@ -62,10 +66,10 @@ then ours.
 | FastROM + rumble | `7CED6519` | `d44887700243b9e4f18976a72fd88aa5dda2a23dbba301f83d3a2bc5a795bf42` |
 | FastROM + Gamer forced + rumble | `16183090` | `df9c32e60d9a9fc5b621de4210ea1c9b9d0dc2c817a106feb03f2d054335c5e8` |
 | Stock + rumble only (SlowROM) | `8A8540B2` | `54588adf6ddcba2d160ca705348cca999087d8e2fa3307a640ae3948667de335` |
-| FastROM + rumble + DX extras | `5F67CC9F` | `42450cdcb17b790263bf18c0d7910aa47e56a296f0649fe2a667fb355c79eee9` |
-| FastROM + Gamer forced + rumble + DX extras | `35929916` | `337fc9e77a41bcf3a2e019214ad9555f685be4c75fa71133b1c4f9c387d7107a` |
-| FastROM + DX extras (no rumble) | `CBA3562F` | `379b71a2bc2929196ad4d460806c31f3a2f42c48b1ec95e5904b6680ba17b80f` |
-| FastROM + L/R cycling option only | `B13AD1C0` | `33f4463b9fa2d7d99b5248a976bb2121a7723a8364ed8074b43d65c423e64192` |
+| FastROM + rumble + DX extras | `3F2338E5` | `7e2c696458e1c9f2139e9c4eac90ff5d18c1d6136beb54262079850f89a5bd50` |
+| FastROM + Gamer forced + rumble + DX extras | `6AE1BDF9` | `ed284eb7a71c580328b6c0b913d92fa39815478b01689cfd4ca74e6d013411b3` |
+| FastROM + DX extras (no rumble) | `1C2455A3` | `2d45519295e257cae1a35a3b602082ffdce0488a8f17f993a0f3c90e2add5557` |
+| FastROM + DX options layer only (no perf pass) | `9FB40D27` | `548216216896dfa675d26536bd32296ce093ec3398d09081a78244fb5c25f440` |
 
 ## Rumble
 
@@ -131,7 +135,12 @@ x 5,500 with a heavy bot. The only differences:
 
 - `$006B`, the NMI counter, which only counts frames (its only reader is its own `INC` in the NMI). The optimised build takes one fewer lag NMI while a stage loads.
 - `$7EF80C`, rumble's frame tick, which counts NMIs for the same reason.
-- `$7EF810-$7EF815`, the cargo-skip and L/R work bytes (in the shipped build).
+- `$7EF800-$7EF8FF`, the DX private state (rumble tick, options rows, cargo-skip and L/R work bytes); the checker ignores it.
+
+The reference ROMs (`build/ref/`, from `tools/build.py`) are FastROM (+ Gamer) + rumble
+with only the DX **default controls** (Y shot, B special, R next); no options code,
+no speed code. With no pad input, FIRE MODE NORMAL and LR CHANGE ON, nothing but the
+NMI counter differs, in all 5 stages x 6,000 game frames, on both the plain and Gamer ROMs.
 
 The equivalence checker ignores DP scratch `$20-$2F` (verified dead outside
 the routines that write it: `test/liveness.lua`) and unused stack bytes.
@@ -214,17 +223,20 @@ OAM 25% -> 15%.
 The green supply-truck nodes on the map (stage `$09`) are a timed mission:
 destroy the three cargo carriers before a 43-second clock runs out.
 
-**How to use:** in that mission, press **Start** (the game pauses as usual) and
-**keep holding it** for 2.5 seconds (`!CARGO_HOLD_FRAMES = 150` game frames,
-one constant in the source). The game unpauses and the mission ends exactly as
-if the last cargo carrier had just been destroyed:
+**How to use:** in that mission, **hold Select** for 2 seconds during flight
+(`!CARGO_HOLD_FRAMES = 120` game frames, one constant in the source). A small
+`SKIP ........` indicator appears under the HUD while Select is held; one dot
+fills every 15 frames. Releasing early cancels the skip and clears the
+indicator. At 120 frames the mission ends exactly as if the last cargo carrier
+had just been destroyed:
 
 - remaining carriers turn into explosions;
 - the clock stops at the time left;
 - the results screen awards the full bonus.
 
-A normal tap still pauses and unpauses. Pressing Start while paused unpauses,
-as before, so holding it then does nothing.
+Select has no other use in the game (the logical pad input masks it off; the
+only stock use is the Select+Start soft-reset chord, which the stock ROM has disabled (`$01:A2FC` = 0)). **Start is a normal pause button**; there is no pause-hold behaviour
+any more. The hold counts only while the game is running (not paused).
 
 **Reward:** the game's results task gives a fixed per-stage bonus (tables
 `$81:9B63` / `$81:9B79`, stage `$09`: 5,000 points and $20,000) when the mission
@@ -234,42 +246,42 @@ special-weapon ammo. The time left on the clock is not part of the reward
 points. The skip takes the game's own full-clear path, so the reward matches a
 real full clear.
 
-Never active outside stage `$09`, in attract/demo (`$00A7`), once the mission
-has ended, or in the shop and menus.
+Never active outside stage `$09`, while paused, in attract/demo (`$00A7`), once
+the mission has ended, with the clock controller gone, or in the shop and menus.
 
-## L/R special-weapon cycling (`asm/lrsel.asm`)
+## DX options and controls (`asm/lrsel.asm`, `asm/dxdefaults.asm`)
 
-**How the stock game selects special weapons:**
+OPTION MODE (title -> OPTION MODE) has three new single-line rows between
+SOUND MODE and EXIT (EXIT moved down to row 26): **LR CHANGE**, **FIRE MODE**
+and **RUMBLE** (RUMBLE only in builds with rumble). Up/down moves, left/right
+changes the value. The values are RAM flags at `$7EF812` / `$7EF817` /
+`$7EF816`, cleared at power-on and, like the stock options, kept over a soft
+reset.
 
-- **Before a mission:** you buy special weapons in the shop. Each owned weapon
-  takes a slot (ids `$E8-$F2`, ammo `$DD-$E7`); `$D4` is the selected slot.
-- **In flight:** the **CHANGE** button (OPTION MODE -> CONTROL PAD; default
-  **X**, assignable to A/B/X/Y/L/R) selects the **next** slot.
-  - The selector is `$00:FCBA`, which runs every frame, even while paused.
-  - It wraps around and skips empty slots and slots with no ammo.
-  - Selecting updates the HUD (`JSL $80:CCF9`) and plays sound `$3A`.
-- There is no "previous" button.
-- L and R do nothing in flight unless you assign them to VULCAN, S.WEAPON or
-  CHANGE.
+**Default controls** (CONTROL PAD): **VULCAN = Y, S.WEAPON = B, SP NEXT = R**,
+with LR CHANGE ON so **L = previous special weapon**. (Stock: VULCAN B, S.WEAPON
+Y, CHANGE X.) X is unassigned by default. The button-config label of the stock
+"CHANGE" action is now **SP NEXT** (same length as the font allows; the action
+is unchanged: it selects the next slot).
 
-**The option:** OPTION MODE has a new row, **LR CHANGE**, between SOUND MODE and
-EXIT. Move to it with up/down and press left/right to switch **ON/OFF**. It is
-**OFF** by default; it is cleared at power-on with the game's own option
-defaults and, like the other options, survives a soft reset.
+**LR CHANGE** (default **ON**): in flight, **R** selects the next owned special
+weapon and **L** the previous, with wrap-around. Empty slots and slots with no
+ammo are skipped; the HUD update and sound `$3A` are the stock ones. Holding the
+button moves one step; R when assigned to SP NEXT never double-steps. A shoulder
+button assigned to VULCAN or S.WEAPON keeps only that role. Never during
+attract/demo. OFF = stock behaviour (L unused).
 
-When ON, in flight:
+**FIRE MODE** (default **NORMAL**): NORMAL is exactly the stock game.
+**TURBO** fires continuously while the shot button is held; **AUTO** fires
+continuously with no button pressed. Both re-press the stock vulcan handler once
+every 9 game frames, the fastest legal manual tapping (34 shots in 300 frames),
+so the bullet cap (2 alive), the shot rate and the damage are the stock ones.
+Paused: no shots. Attract/demo is unaffected (the recorded input drives it).
 
-- **R** selects the next owned special weapon and **L** the previous one,
-  with wrap-around.
-- The skip rules (empty slot, no ammo) and side effects (HUD update, sound
-  `$3A`) are the same as the stock CHANGE button.
-- Holding the button moves one step. L/R and CHANGE in the same frame move
-  one step (L/R wins).
-- A shoulder button you assigned to VULCAN, S.WEAPON or CHANGE keeps only that
-  role.
-- Never during attract/demo (`$00A7`).
-
-When OFF, behaviour is the stock game's.
+**RUMBLE** (default **ON**): OFF mutes the rumble driver entirely (pulses are
+dropped and, as Trinea DX does, the pad is left idle: zero writes to `$4201` and
+none to `$4016` from the rumble code). The flag is inverted (`$7EF816` = 0 is
+ON) so a fresh power-on or soft reset is always ON.
 
 ## Building from source
 
@@ -306,20 +318,26 @@ Headless Mesen2 under a private Xvfb (no GUI on the host display):
 - DX extras (`tools/run_all_tests.sh`, on both shipped DX ROMs): every test
   above again, plus:
   - `test/cargoskip.lua` (`tools/test_cargoskip.sh`):
-    - holding Start skips after exactly 150 frames, with the reward identical
-      to a real full clear;
-    - a tap pauses and unpauses;
-    - no skip in other stages or in attract.
-  - `test/lrsel.lua`, menu: default OFF; left/right toggle; navigation keeps
-    the value; the flag survives into a stage.
-  - `test/lrsel.lua`, flight:
-    - stock X cycling unchanged; OFF ignores L/R;
-    - ON: R next and L previous, with wrap and skipping, one HUD update and
-      one sound each; hold = one step; R+X = one step;
-    - fire, special, attract gate and pause still work;
-    - L/R assigned to CHANGE keeps the stock role.
-  - `tools/equiv.sh`: WRAM equivalence against FastROM+rumble (see
-    Performance pass).
+    - holding Select skips after exactly 120 frames, with the reward identical
+      to a real full clear, and the SKIP indicator fills then clears;
+    - releasing early cancels (counter and indicator cleared);
+    - Start is a plain pause (tap pauses and unpauses, holding Start does nothing);
+    - no skip in other stages, while paused, or in attract.
+  - `test/options.lua`: walks title -> OPTION MODE: defaults (LR CHANGE ON,
+    FIRE MODE NORMAL, RUMBLE ON, Y/B/R), every row's values and wrap, EXIT, the
+    VRAM text queue never wrapping, values kept into a stage; screenshots of every row.
+  - `test/lrsel.lua`: DX defaults (R next, L previous, X nothing, no double
+    step), then with CHANGE poked to X: stock cycling, OFF ignores L/R, ON: R next
+    / L previous with wrap and skipping, hold = one step, R+X = one step; fire,
+    special, attract gate and pause still work; CHANGE on R keeps the stock role.
+  - `test/firemode.lua`: NORMAL = stock tapping, TURBO and AUTO = 34 shots / 300
+    frames at a constant 9-frame interval, bullet cap unchanged, no shots paused,
+    identical shot counts in demo for all three modes.
+  - `test/rumble_option.lua`: RUMBLE set through the real options screen: ON
+    pulses and `$4201` writes; OFF gives zero pulses, zero `$4201` writes and
+    zero `$4016` accesses.
+  - `tools/equiv.sh`: WRAM equivalence against the `build/ref/` FastROM+rumble
+    references with the DX default controls (see Performance pass).
 
 ### Known gaps
 

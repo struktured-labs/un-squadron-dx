@@ -7,6 +7,8 @@ differing addresses, and the same for the full-WRAM checkpoints.
 Don't-care (dead scratch / below-stack garbage, see README "Performance / equivalence"):
   $0020-$002F  DP scratch rewritten before any read by every routine that uses it (test/liveness.lua)
   $0100-$02FF  unused stack bytes (below the live stack pointer of each task) - reported separately, see --stack
+High WRAM $7EF800-$7EF8FF (full checkpoints) is the DX private state (rumble, options rows, cargo-skip counters):
+  the reference ROM has none of the options code, so those bytes are expected to differ and are ignored.
 """
 import sys, os, glob
 A, B = sys.argv[1], sys.argv[2]
@@ -48,7 +50,7 @@ for f in fa:
     if not os.path.exists(g):
         continue
     x, y = open(f, 'rb').read(), open(g, 'rb').read()
-    d = [i for i in range(len(x)) if x[i] != y[i] and i >= 0x2000]
+    d = [i for i in range(len(x)) if x[i] != y[i] and i >= 0x2000 and not (0xF800 <= i < 0xF900)]
     if d:
         fd += 1
         if fd <= 3:

@@ -13,27 +13,34 @@
 ;; $B2 != 0; then it refunds unused special-weapon ammo. Nothing reads the clock after the mission ends: the time
 ;; left is not part of the reward. Destroying a cargo object gives no points or money of its own.
 ;;
-;; Skip: press Start in the mission - the game pauses as always - and KEEP it held. After !CARGO_HOLD_FRAMES game
-;; frames of continuous hold while paused, the game unpauses (same sounds as a normal unpause) and the mission ends
-;; exactly as if the last cargo had just been destroyed: every remaining cargo object becomes the same explosion the
-;; kill path makes ($84:C784, without its counter decrement), $14F0 = 0, controller removed (the clock freezes at the
-;; time left, as on a real clear - the clock is stopped while paused, so this is the time left when Start went down),
-;; task $00:CFAE, $AB = $88, $B2 untouched -> full bonus.
-;; A tap still pauses / unpauses: the counter only runs while paused AND Start is held, and is cleared otherwise.
-;; Pressing Start while paused unpauses (that press is an edge), so holding it then does nothing.
-;; Never active: other stages ($AF != $09), attract / demo ($A7 != 0), stage ending ($AA / $AB != 0), clock gone
-;; (slot $14C0 not the controller). The shop and menus never run this code (stage task only).
+;; Skip (DX): hold SELECT for !CARGO_HOLD_FRAMES (120 = 2 s) game frames during unpaused flight in the convoy mission.
+;; The mission then ends exactly as if the last cargo had just been destroyed: every remaining cargo object becomes the
+;; same explosion the kill path makes ($84:C784, without its counter decrement), $14F0 = 0, controller removed (the
+;; clock freezes at the time left, as on a real clear), task $00:CFAE, $AB = $88, $B2 untouched -> full bonus.
+;; Start is the normal pause / unpause again (this patch does not touch it); Select does nothing while paused.
+;; Select is free: the stock game never uses it in flight ($00:E16D masks the pad with $1F before building the logical
+;; input; only a Select+Start soft reset exists, disabled by $01:A2FC = 0), the options screens and the DX LR / fire
+;; mode features do not read it either.
+;; While Select is held an indicator is drawn on the BG text layer (VRAM queue, like the options text): "SKIP ........"
+;; at row 10 col 9 (under the mission clock), one cell turns to "O" every 15 frames; releasing early (or the skip, or
+;; the end of the stage) blanks it. Nothing is drawn when Select is not held, so there is no cost otherwise.
+;; Never active: other stages ($AF != $09), attract / demo ($A7 != 0), stage ending ($AA / $AB != 0), paused,
+;; clock gone (slot $14C0 not the controller). The shop and menus never run this code (stage task only).
 ;;
 ;; Hook: $00:E03D (stage pause toggle, called every game frame by the stage task loop $00:C725, also while paused)
-;;   -> JMP cs_pause ($80:FE70, bank-0 tail fill; needed because the sound call $00:8709 is a JSR routine)
-;;   -> JSL cs_hold ($8B:FF00, bank-0B tail zero fill).
-;; WRAM: $7EF810 hold counter (rumble.asm uses $7EF800-$7EF80E; the game never writes $7EF200-$7EFFCF).
+;;   -> JMP cs_pause ($80:FE70, bank-0 tail fill)
+;;   -> JSL cs_hold ($8B:FF00, bank-0B tail zero fill); the indicator code is at $88:FEE0 (bank-08 tail zero fill).
+;; WRAM: $7EF810 hold counter, $7EF811 indicator state (0 = none, n + 1 = n cells filled), $7EF81B scratch
+;;       (rumble.asm uses $7EF800-$7EF80E, lrsel.asm $7EF812-$7EF81A; the game never writes $7EF200-$7EFFCF).
 
 lorom
 
-!CARGO_HOLD_FRAMES = 150    ; game frames (60 Hz) Start must stay held while paused: 150 = 2.5 s. Range 2..255.
+!CARGO_HOLD_FRAMES = 120    ; game frames (60 Hz) Select must stay held in flight: 120 = 2 s. Range 16..255.
 !CS_CNT = $7EF810
-assert !CARGO_HOLD_FRAMES >= 2 && !CARGO_HOLD_FRAMES <= 255, "!CARGO_HOLD_FRAMES must be 2..255"
+!CS_UI  = $7EF811
+!CS_T0  = $7EF81B
+!CS_T1  = $7EF81C
+assert !CARGO_HOLD_FRAMES >= 16 && !CARGO_HOLD_FRAMES <= 255, "!CARGO_HOLD_FRAMES must be 16..255"
 
 assert read1($00E03D) == $A5 && read1($00E03E) == $AA && read1($00E03F) == $D0 && read1($00E040) == $1F, "unexpected bytes at $00:E03D"
 org $80E03D
@@ -43,12 +50,8 @@ org $80FE70
     assert read1($00FE70) == $00 && read1($00FE7F) == $00 && read1($00FE80) == $FF && read1($00FE9F) == $FF, "bank 00 tail is not free at $FE70"
 cs_pause:                   ; m8 x8, D = 0, DB = $81 (stage task)
     jsr .orig
-    jsl cs_hold             ; C = 1: skip done, play the normal unpause sounds
-    bcc .ret
-    lda #$42
-    jsr.w $8709
-    lda #$F4
-    jmp.w $8709
+    jsl cs_hold
+    rts
 .orig:                      ; the original routine: LDA $AA / BNE (rts) / ... continues at $E041
     lda.b $AA
     bne .ret
@@ -61,10 +64,10 @@ cs_pause_end:
 org $8BFF00
     assert read1($0BFF00) == $00 && read1($0BFFFF) == $00, "bank 0B tail is not free at $FF00"
 cs_hold:                    ; m8 x8, D = 0
-    lda.b $A9               ; paused?
-    beq .clear
-    lda.b $98               ; Start held (pad 1 high byte, read in the NMI)
-    and #$10
+    lda.b $A9               ; paused: Start is a normal pause, Select does nothing
+    bne .clear
+    lda.b $98               ; SELECT held (pad 1 high byte, read in the NMI: B Y Sel Start U D L R)
+    and #$20
     beq .clear
     lda.b $AF
     cmp #$09                ; convoy mission only
@@ -86,17 +89,19 @@ cs_hold:                    ; m8 x8, D = 0
     sta.l !CS_CNT
     cmp #!CARGO_HOLD_FRAMES
     bcs .skip
-    clc
+    jsl cs_ui_update        ; A = frames held (1 .. HOLD-1)
     rtl
 .clear:
-    lda #$00
+    lda.l !CS_UI
+    beq +
+    jsl cs_ui_clear         ; blank the indicator (if it was drawn)
++   lda #$00
     sta.l !CS_CNT
-    clc
     rtl
 .skip:
     lda #$00
     sta.l !CS_CNT
-    stz.b $A9               ; unpause
+    jsl cs_ui_clear
     rep #$10
     ldx.w #$0FC0            ; every live cargo object -> explosion (= $84:C784 without DEC $14F0)
 .obj:
@@ -139,8 +144,143 @@ cs_hold:                    ; m8 x8, D = 0
     sep #$20
     lda #$88
     sta.b $AB
-    sec
     rtl
 cs_hold_end:
     assert cs_hold_end <= $8C0000, "cargoskip code overflows bank 0B"
-print "cargoskip: $80:FE70-", hex(cs_pause_end), " $8B:FF00-", hex(cs_hold_end), " hold ", dec(!CARGO_HOLD_FRAMES), " frames"
+;; ---- skip indicator (bank 08 tail zero fill). VRAM queue entries are appended at $0400 + $6E as $00:860A does; only
+;; written while the index is below $C0 / $D8 so the frame's other text can never overflow the 256-byte queue.
+org $88FEE0
+    assert read1($08FEE0) == $00 && read1($08FFFF) == $00, "bank 08 tail is not free at $FEE0"
+!CS_VRAM = $4D49            ; row 10, col 9 of the text tilemap ($4C00 + 10 * 32 + 9)
+cs_ui_update:               ; JSL, m8 x8, D = 0. A = frames held (1 .. HOLD-1)
+    php
+    phb
+    phk
+    plb
+    sep #$30
+    ldx #$00
+-   cmp #15                 ; X = cells that should be filled = frames / 15
+    bcc +
+    sbc #15
+    inx
+    bra -
++   lda.l !CS_UI
+    bne .have
+    lda.b $6E
+    cmp #$C0
+    bcs .out
+    phx
+    rep #$10
+    ldy.w #cs_s_full
+    jsr cs_put
+    plx
+    lda #$01
+    sta.l !CS_UI
+    bra .out
+.have:
+    dec                     ; cells drawn
+    tay
+    txa
+    sta.l !CS_T0
+    tya
+    cmp.l !CS_T0
+    bcs .out                ; nothing new
+    ldx.b $6E
+    cpx #$E0
+    bcs .out
+    lda #$80
+    sta.l $7E0400,x
+    inx
+    tya
+    clc
+    adc.b #(!CS_VRAM+5)&$FF
+    sta.l $7E0400,x
+    inx
+    lda.b #(!CS_VRAM+5)>>8
+    sta.l $7E0400,x
+    inx
+    lda #$02
+    sta.l $7E0400,x
+    inx
+    lda #$4F                ; "O"
+    sta.l $7E0400,x
+    inx
+    lda #$20
+    sta.l $7E0400,x
+    inx
+    stx.b $6E
+    lda.l !CS_UI
+    inc
+    sta.l !CS_UI
+.out:
+    plb
+    plp
+    rtl
+cs_ui_clear:                ; JSL, m8 x8, D = 0: blank the indicator if it is up (retried each frame if the queue is full)
+    php
+    phb
+    phk
+    plb
+    sep #$30
+    lda.l !CS_UI
+    beq .out
+    lda.b $AF
+    cmp #$09
+    bne .zero               ; another stage / screen: nothing of ours is on it, just forget
+    lda.b $6E
+    cmp #$D8
+    bcs .out
+    rep #$10
+    ldy.w #cs_s_blank
+    jsr cs_put
+.zero:
+    lda #$00
+    sta.l !CS_UI
+.out:
+    plb
+    plp
+    rtl
+cs_put:                     ; m8 x16, DB = this bank, Y = string [vram lo, vram hi, count, chars], attribute $20
+    rep #$20
+    lda.b $6E
+    and.w #$00FF
+    tax
+    sep #$20
+    lda #$80
+    sta.l $7E0400,x
+    inx
+    lda.w $0000,y
+    sta.l $7E0400,x
+    inx
+    iny
+    lda.w $0000,y
+    sta.l $7E0400,x
+    inx
+    iny
+    lda.w $0000,y
+    sta.l !CS_T1
+    asl
+    sta.l $7E0400,x
+    inx
+    iny
+-   lda.w $0000,y
+    sta.l $7E0400,x
+    inx
+    iny
+    lda #$20
+    sta.l $7E0400,x
+    inx
+    lda.l !CS_T1
+    dec
+    sta.l !CS_T1
+    bne -
+    sep #$10
+    stx.b $6E
+    rts
+cs_s_full:
+    dw !CS_VRAM : db 13 : db "SKIP ........"
+cs_s_blank:
+    dw !CS_VRAM : db 13 : db "             "
+cs_ui_end:
+    assert cs_ui_end <= $890000, "cargoskip indicator overflows bank 08"
+print "cargoskip: $80:FE70-", hex(cs_pause_end), " $8B:FF00-", hex(cs_hold_end), " $88:FEE0-", hex(cs_ui_end), " hold ", dec(!CARGO_HOLD_FRAMES), " frames"

@@ -1,7 +1,19 @@
 # U.N. Squadron DX
 
 Rumble support for *U.N. Squadron* (SNES, Capcom 1991), built on Vitor Vilela's
-public **FastROM v1.0** patch, plus an optional "Gamer forced" difficulty lock.
+public **FastROM v1.0** patch, plus an optional "Gamer forced" difficulty lock and
+the **DX extras** layer:
+
+- a **performance pass** that removes the remaining FastROM lag in busy scenes
+  without changing gameplay (verified frame by frame against FastROM+rumble);
+- a **convoy-mission skip**: hold Select for 2 seconds to end the timed
+  supply-truck mission with the full reward (a "SKIP" progress bar shows while held);
+- **DX options** on the OPTION MODE screen: **LR CHANGE** (L/R special-weapon
+  cycling, default ON), **FIRE MODE** (NORMAL / TURBO / AUTO, default NORMAL) and
+  **RUMBLE** (ON / OFF, default ON, only in the builds that have rumble);
+- **DX default controls**: Y = shot, B = special, R = next special weapon, L =
+  previous (the stock defaults were B shot, Y special, X next). The button
+  config's special-weapon-change label reads **SP NEXT** instead of CHANGE.
 
 This repository ships **patches only**. It does not include the original game or
 the FastROM patch.
@@ -11,7 +23,8 @@ the FastROM patch.
 - **Vitor Vilela** — FastROM patch that removes most of the original game's
   slowdown: [VitorVilela7/fastrom](https://github.com/VitorVilela7/fastrom)
   (U.N. Squadron patch v1.0, project release v1.40). Apply his patch first.
-- **struktured labs** — rumble, the Gamer-forced option, build tools, and tests.
+- **struktured labs** — rumble, the Gamer-forced option, the DX extras
+  (performance pass, convoy skip, L/R cycling), build tools, and tests.
 - Original game © Capcom.
 
 ## Which patch to use
@@ -28,6 +41,14 @@ You need an unheadered **U.N. Squadron (USA)** ROM (1,048,576 bytes).
 | `patches/un-squadron-gamer-rumble_for-fastrom.ips` / `.bps` | FastROM ROM | FastROM + Gamer forced + rumble |
 | `patches/un-squadron-gamer_for-fastrom.ips` / `.bps` | FastROM ROM | FastROM + Gamer forced, no rumble |
 | `patches/un-squadron-rumble-slowrom_for-stock.ips` / `.bps` | stock USA ROM | rumble only (original SlowROM speed) |
+| `patches/un-squadron-rumble-opt_for-fastrom.ips` / `.bps` | FastROM ROM | FastROM + rumble + DX extras |
+| `patches/un-squadron-gamer-rumble-opt_for-fastrom.ips` / `.bps` | FastROM ROM | FastROM + Gamer forced + rumble + DX extras |
+| `patches/un-squadron-opt_for-fastrom.ips` / `.bps` | FastROM ROM | FastROM + DX extras, no rumble |
+| `patches/un-squadron-lrsel_for-fastrom.ips` / `.bps` | FastROM ROM | FastROM + DX options layer only |
+
+"DX extras" = performance pass + convoy skip + DX options and default controls
+(`asm/opt.asm`, `asm/cargoskip.asm`, `asm/lrsel.asm`, `asm/dxdefaults.asm`). The extras are FastROM-only (no SlowROM
+port).
 
 IPS and BPS are equivalent; use whichever your patcher supports (Flips, beat, etc.).
 
@@ -45,6 +66,10 @@ then ours.
 | FastROM + rumble | `7CED6519` | `d44887700243b9e4f18976a72fd88aa5dda2a23dbba301f83d3a2bc5a795bf42` |
 | FastROM + Gamer forced + rumble | `16183090` | `df9c32e60d9a9fc5b621de4210ea1c9b9d0dc2c817a106feb03f2d054335c5e8` |
 | Stock + rumble only (SlowROM) | `8A8540B2` | `54588adf6ddcba2d160ca705348cca999087d8e2fa3307a640ae3948667de335` |
+| FastROM + rumble + DX extras | `3F2338E5` | `7e2c696458e1c9f2139e9c4eac90ff5d18c1d6136beb54262079850f89a5bd50` |
+| FastROM + Gamer forced + rumble + DX extras | `6AE1BDF9` | `ed284eb7a71c580328b6c0b913d92fa39815478b01689cfd4ca74e6d013411b3` |
+| FastROM + DX extras (no rumble) | `1C2455A3` | `2d45519295e257cae1a35a3b602082ffdce0488a8f17f993a0f3c90e2add5557` |
+| FastROM + DX options layer only (no perf pass) | `9FB40D27` | `548216216896dfa675d26536bd32296ce093ec3398d09081a78244fb5c25f440` |
 
 ## Rumble
 
@@ -87,6 +112,177 @@ This is a 10-byte change on top of FastROM (plus the header checksum). It
 matches the `U.N. Squadron (USA) (FastROM, Gamer forced).sfc` build (CRC32
 `825C4169`) used in earlier play.
 
+## Performance pass (`asm/opt.asm`)
+
+FastROM already removes most slowdown, but busy scenes still drop frames
+(CPU load p95 0.85-0.9 of a frame, peaks above 1.0). The pass rewrites the
+hottest routines in free ROM. Each hook is documented in the source:
+
+| Hook | Original | Replacement |
+|---|---|---|
+| `$00:E8B5` | OAM / metasprite builder (`E8B5` + `E956`): per piece, 16-bit position maths and OAM high-table bit packing through a slot loop | `JSL` to `$8A:FD88`: unrolled slot scan, the same pieces in the same order (forward / reverse on alternate frames, as the original), high-table bits packed on the fly, 8-at-a-time clear of unused entries. Exits with C=1 as the RNG caller at `$00:DAB5` needs. |
+| `$00:E301`, `$00:E36C` | bullet-vs-enemy inner loops: every live enemy walks all 14 player-shot slots (~30 cycles even for an empty slot) | `JSR` to an unrolled walk at `$80:FD60` (7 cycles per empty slot); the original pair bodies are called unchanged, with the loop exits turned into `RTS` |
+| `$00:E12D` | object dispatcher, 65 slots, ~37 cycles per empty slot | `JML $8B:FE7E`: skips 4 empty slots at a time (~13 cycles per slot); live slots go through the original per-slot code, so every handler sees the same registers, flags and `$2E` |
+| `$03:F943` | scroll-follow adjust of all objects (~31 cycles per slot) | `JML $88:FE4D`: the same arithmetic, 4 slots tested with one `OR` |
+
+**Gameplay is unchanged.** `tools/equiv.sh` replays the same input, keyed to
+game frames (not video frames), on FastROM+rumble and on the optimised ROM from
+power-on with zeroed RAM. It compares the low 8 KB of WRAM ($0000-$1FFF: every
+object, the RNG `$CD-$D0`, score, timers) **every game frame**, and full
+128 KB WRAM snapshots every 300 game frames. The run covers 5 stages
+(nodes 0, 2, 6, 9, 10) x 5,000 game frames with a weaving bot, and 3 stages
+x 5,500 with a heavy bot. The only differences:
+
+- `$006B`, the NMI counter, which only counts frames (its only reader is its own `INC` in the NMI). The optimised build takes one fewer lag NMI while a stage loads.
+- `$7EF80C`, rumble's frame tick, which counts NMIs for the same reason.
+- `$7EF800-$7EF8FF`, the DX private state (rumble tick, options rows, cargo-skip and L/R work bytes); the checker ignores it.
+
+The reference ROMs (`build/ref/`, from `tools/build.py`) are FastROM (+ Gamer) + rumble
+with only the DX **default controls** (Y shot, B special, R next); no options code,
+no speed code. With no pad input, FIRE MODE NORMAL and LR CHANGE ON, nothing but the
+NMI counter differs, in all 5 stages x 6,000 game frames, on both the plain and Gamer ROMs.
+
+The equivalence checker ignores DP scratch `$20-$2F` (verified dead outside
+the routines that write it: `test/liveness.lua`) and unused stack bytes.
+
+Tried and dropped: rewriting the stage-03 raster table builder `$03:E55C`.
+It is a fixed ~3,100 cycles per frame on one stage only, and that stage
+already has 40% headroom with the pass applied.
+
+### Profiling summary
+
+Lag frames in play (heavy bot: fire, special weapon every 24 frames with
+test-only ammo refill, weaving; God mode test cheat; 7,000 game frames per
+stage, or until the stage ends). Measured headless on Mesen2 with
+`tools/survey.sh` and `tools/lag_table.py`:
+
+| Stage (map node) | Stock | FastROM | FastROM + rumble | FastROM + rumble + DX extras |
+|---|---|---|---|---|
+| 00, stage 1 incl. boss (0) | 2.47% (load p95 0.92) | 0.42% (0.77) | 0.50% (0.78) | **0.00%** (0.58) |
+| 03 (2) | 5.43% (1.01) | 0.03% (0.85) | 0.12% (0.86) | **0.00%** (0.61) |
+| 06 (6) | 5.78% (1.02) | 0.46% (0.85) | 0.58% (0.87) | **0.00%** (0.65) |
+| 0A (9) | 6.58% (1.05) | 0.63% (0.88) | 0.95% (0.89) | **0.00%** (0.64) |
+
+"Load" is CPU time per game frame as a fraction of one video frame (p95);
+above 1.0 a frame is dropped. Stage 1's remaining 0.30% of all frames are
+the stage-clear transition (a load, not gameplay), and they are the same on
+every build.
+
+**Boss fights and the busiest scenes** (`test/bossfight.lua`, `tools/bossfight.sh`,
+`tools/bossfight_table.py`). An aggressive bot plays every stage from the start
+through the boss kill. It fires the vulcan at the maximum rate, a special every
+24 frames and Mega Crush every 6 s (test-only ammo refill and God mode), and it
+steers next to the enemy with the most HP. The table shows each stage's worst
+600-game-frame window by stock lag, measured on the same game frames in every
+build. State hashes every 60 game frames (2,714 checkpoints) were identical
+in all builds, so every build played exactly the same fight. Cell: lag % / max
+CPU load / longest slowdown run (consecutive game frames that each dropped a
+frame).
+
+| Stage (worst window) | Stock | FastROM | FastROM + rumble | **DX** | Stock, GAMER | Gamer + rumble | **Gamer DX** |
+|---|---|---|---|---|---|---|---|
+| 03 armored train | 23.7% / 1.32 / 71 | 4.9% / 1.11 / 17 | 5.5% / 1.12 / 17 | **0% / 0.76 / 0** | 22.5% / 1.19 / 34 | 0.2% / 1.01 / 1 | **0% / 0.69 / 0** |
+| 07 gunship | 23.6% / 1.29 / 53 | 2.3% / 1.08 / 4 | 3.4% / 1.09 / 5 | **0% / 0.65 / 0** | 25.6% / 1.27 / 67 | 3.7% / 1.07 / 5 | **0% / 0.66 / 0** |
+| 02 dome fortress | 21.5% / 1.40 / 54 | 7.4% / 1.18 / 22 | 8.4% / 1.22 / 23 | **0% / 0.82 / 0** | 23.2% / 1.35 / 68 | 6.0% / 1.14 / 15 | **0% / 0.78 / 0** |
+| 06 battleship | 16.2% / 1.21 / 31 | 0.7% / 1.02 / 1 | 0.8% / 1.05 / 2 | **0% / 0.75 / 0** | 13.9% / 1.15 / 13 | 0% / 0.97 / 0 | **0% / 0.69 / 0** |
+| 0A submarine | 13.7% / 1.25 / 60 | 1.3% / 1.05 / 4 | 2.1% / 1.08 / 6 | **0% / 0.78 / 0** | 17.1% / 1.52 / 52 | 11.1% / 1.29 / 34 | **0% / 0.86 / 0** |
+| 04 stealth bomber | 9.8% / 1.40 / 39 | 5.4% / 1.18 / 21 | 5.5% / 1.19 / 22 | **0% / 0.83 / 0** | 15.1% / 1.24 / 61 | 1.5% / 1.05 / 3 | **0% / 0.76 / 0** |
+| 05 laser cave | 7.3% / 1.27 / 42 | 0.8% / 1.06 / 3 | 1.3% / 1.07 / 3 | **0% / 0.71 / 0** | 19.7% / 1.28 / 45 | 4.0% / 1.08 / 7 | **0% / 0.73 / 0** |
+| 08 sky fighters | 5.2% / 1.18 / 9 | 0% / 0.99 / 0 | 0% / 0.99 / 0 | **0% / 0.68 / 0** | 7.3% / 1.27 / 25 | 1.2% / 1.07 / 2 | **0% / 0.74 / 0** |
+| 01 flying wing | 2.9% / 1.09 / 12 | 0% / 0.92 / 0 | 0% / 0.94 / 0 | **0% / 0.66 / 0** | 6.3% / 1.16 / 34 | 0% / 0.99 / 0 | **0% / 0.66 / 0** |
+| 00 stage 1, tank | 1.6% / 1.06 / 2 | 0% / 0.89 / 0 | 0% / 0.90 / 0 | **0% / 0.63 / 0** | 4.8% / 1.10 / 6 | 0% / 0.94 / 0 | **0% / 0.67 / 0** |
+| 09 convoy | 0.2% / 1.02 / 1 | 0% / 0.85 / 0 | 0% / 0.86 / 0 | **0% / 0.59 / 0** | 0.3% / 1.02 / 1 | 0% / 0.86 / 0 | **0% / 0.58 / 0** |
+
+Over all 11 stages together, the DX build has 0 lag frames in either
+difficulty. Its highest single-frame CPU load is 0.83 of a frame at normal
+difficulty and 0.87 on GAMER (FastROM + rumble: 1.23 and 1.29; stock: 1.44
+and 1.52). The longest run of consecutive lag frames is always 1 on every
+build, because the game never misses two NMIs in a row. Slowdown shows up as
+runs of half-speed game frames, which the last number counts. Measured on
+Mesen2's cycle-accurate core, not on hardware.
+
+CPU time by routine (share of all CPU cycles, idle included; stage 03,
+3,000 game frames, `tools/hotspots.sh`):
+
+| Routine | FastROM + rumble | + DX extras |
+|---|---|---|
+| idle (main loop waiting for NMI) | 34.9% | 52.6% |
+| OAM / metasprite builder (`$00:E8B5`, `$00:E956`) | 29.3% | 17.1% |
+| bullet-vs-enemy collision (`$00:E24E`) | 7.5% | 5.2% |
+| raster table `$03:E55C` (this stage only, untouched) | 6.4% | 6.6% |
+| object dispatcher (`$00:E12D`) | 5.8% | 4.5% |
+| scroll-follow adjust (`$03:F943`) | 4.2% | 1.9% |
+| NMI | 2.5% | 2.5% |
+| hitbox test (`$00:E4FC`, untouched) | 1.2% | 1.2% |
+
+Stages 06 and 0A show the same picture: idle 48.7% -> 64.8% and 46.0% -> 63.2%,
+OAM 25% -> 15%.
+
+## Convoy-mission skip (`asm/cargoskip.asm`, issue #1)
+
+The green supply-truck nodes on the map (stage `$09`) are a timed mission:
+destroy the three cargo carriers before a 43-second clock runs out.
+
+**How to use:** in that mission, **hold Select** for 2 seconds during flight
+(`!CARGO_HOLD_FRAMES = 120` game frames, one constant in the source). A small
+`SKIP ........` indicator appears under the HUD while Select is held; one dot
+fills every 15 frames. Releasing early cancels the skip and clears the
+indicator. At 120 frames the mission ends exactly as if the last cargo carrier
+had just been destroyed:
+
+- remaining carriers turn into explosions;
+- the clock stops at the time left;
+- the results screen awards the full bonus.
+
+Select has no other use in the game (the logical pad input masks it off; the
+only stock use is the Select+Start soft-reset chord, which the stock ROM has disabled (`$01:A2FC` = 0)). **Start is a normal pause button**; there is no pause-hold behaviour
+any more. The hold counts only while the game is running (not paused).
+
+**Reward:** the game's results task gives a fixed per-stage bonus (tables
+`$81:9B63` / `$81:9B79`, stage `$09`: 5,000 points and $20,000) when the mission
+was not failed (`$B2 = 0`), otherwise "NO BONUS". It then refunds unused
+special-weapon ammo. The time left on the clock is not part of the reward
+(nothing reads it after the mission ends), and the carriers themselves give no
+points. The skip takes the game's own full-clear path, so the reward matches a
+real full clear.
+
+Never active outside stage `$09`, while paused, in attract/demo (`$00A7`), once
+the mission has ended, with the clock controller gone, or in the shop and menus.
+
+## DX options and controls (`asm/lrsel.asm`, `asm/dxdefaults.asm`)
+
+OPTION MODE (title -> OPTION MODE) has three new single-line rows between
+SOUND MODE and EXIT (EXIT moved down to row 26): **LR CHANGE**, **FIRE MODE**
+and **RUMBLE** (RUMBLE only in builds with rumble). Up/down moves, left/right
+changes the value. The values are RAM flags at `$7EF812` / `$7EF817` /
+`$7EF816`, cleared at power-on and, like the stock options, kept over a soft
+reset.
+
+**Default controls** (CONTROL PAD): **VULCAN = Y, S.WEAPON = B, SP NEXT = R**,
+with LR CHANGE ON so **L = previous special weapon**. (Stock: VULCAN B, S.WEAPON
+Y, CHANGE X.) X is unassigned by default. The button-config label of the stock
+"CHANGE" action is now **SP NEXT** (same length as the font allows; the action
+is unchanged: it selects the next slot).
+
+**LR CHANGE** (default **ON**): in flight, **R** selects the next owned special
+weapon and **L** the previous, with wrap-around. Empty slots and slots with no
+ammo are skipped; the HUD update and sound `$3A` are the stock ones. Holding the
+button moves one step; R when assigned to SP NEXT never double-steps. A shoulder
+button assigned to VULCAN or S.WEAPON keeps only that role. Never during
+attract/demo. OFF = stock behaviour (L unused).
+
+**FIRE MODE** (default **NORMAL**): NORMAL is exactly the stock game.
+**TURBO** fires continuously while the shot button is held; **AUTO** fires
+continuously with no button pressed. Both re-press the stock vulcan handler once
+every 9 game frames, the fastest legal manual tapping (34 shots in 300 frames),
+so the bullet cap (2 alive), the shot rate and the damage are the stock ones.
+Paused: no shots. Attract/demo is unaffected (the recorded input drives it).
+
+**RUMBLE** (default **ON**): OFF mutes the rumble driver entirely (pulses are
+dropped and, as Trinea DX does, the pad is left idle: zero writes to `$4201` and
+none to `$4016` from the rumble code). The flag is inverted (`$7EF816` = 0 is
+ON) so a fresh power-on or soft reset is always ON.
+
 ## Building from source
 
 You need [Asar](https://github.com/RPGHacker/asar) 1.91 on your `PATH` (or set
@@ -99,7 +295,8 @@ You need [Asar](https://github.com/RPGHacker/asar) 1.91 on your `PATH` (or set
 python3 tools/build.py
 ```
 
-`build/` gets the patched ROMs (not committed). `patches/` gets the IPS/BPS
+`build/` gets the patched ROMs (not committed), including
+`un-squadron-fastrom-rumble-opt.sfc` and `un-squadron-fastrom-gamer-rumble-opt.sfc`. `patches/` gets the IPS/BPS
 files this repo ships, plus combined stock-to-FastROM+rumble patches under
 `build/patches/` for local use only (not published; see licensing note above).
 
@@ -117,6 +314,30 @@ Headless Mesen2 under a private Xvfb (no GUI on the host display):
 - Attract/demo: idling on the title through several demo cycles produces zero
   rumble packets, even though the demo still fires specials and explosions.
   Pressing Start out of a demo leaves no pulse running.
+
+- DX extras (`tools/run_all_tests.sh`, on both shipped DX ROMs): every test
+  above again, plus:
+  - `test/cargoskip.lua` (`tools/test_cargoskip.sh`):
+    - holding Select skips after exactly 120 frames, with the reward identical
+      to a real full clear, and the SKIP indicator fills then clears;
+    - releasing early cancels (counter and indicator cleared);
+    - Start is a plain pause (tap pauses and unpauses, holding Start does nothing);
+    - no skip in other stages, while paused, or in attract.
+  - `test/options.lua`: walks title -> OPTION MODE: defaults (LR CHANGE ON,
+    FIRE MODE NORMAL, RUMBLE ON, Y/B/R), every row's values and wrap, EXIT, the
+    VRAM text queue never wrapping, values kept into a stage; screenshots of every row.
+  - `test/lrsel.lua`: DX defaults (R next, L previous, X nothing, no double
+    step), then with CHANGE poked to X: stock cycling, OFF ignores L/R, ON: R next
+    / L previous with wrap and skipping, hold = one step, R+X = one step; fire,
+    special, attract gate and pause still work; CHANGE on R keeps the stock role.
+  - `test/firemode.lua`: NORMAL = stock tapping, TURBO and AUTO = 34 shots / 300
+    frames at a constant 9-frame interval, bullet cap unchanged, no shots paused,
+    identical shot counts in demo for all three modes.
+  - `test/rumble_option.lua`: RUMBLE set through the real options screen: ON
+    pulses and `$4201` writes; OFF gives zero pulses, zero `$4201` writes and
+    zero `$4016` accesses.
+  - `tools/equiv.sh`: WRAM equivalence against the `build/ref/` FastROM+rumble
+    references with the DX default controls (see Performance pass).
 
 ### Known gaps
 

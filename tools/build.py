@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build U.N. Squadron DX (rumble) ROMs and patches.
+"""Build U.N. Squadron DX ROMs and patches (rumble, Gamer forced, DX extras: performance, cargo skip, L/R cycling).
 
 usage: python3 tools/build.py [STOCK_ROM] [--fastrom-bps PATH]
 
@@ -33,14 +33,17 @@ def fix_checksum(d):
     return bytes(d)
 
 
-def asar(base, out):
+def asar(base, out, asms=('rumble.asm',), defs=()):
+    """Assemble asm/<name> files (in order) onto `base`; write `out` (checksum fixed) and return its bytes."""
     tmp = out + '.tmp'
     open(tmp, 'wb').write(base)
-    r = subprocess.run([ASAR, '--no-title-check', '--fix-checksum=off', os.path.join(ROOT, 'asm', 'rumble.asm'), tmp], capture_output=True, text=True)
-    sys.stdout.write(r.stdout)
-    if r.returncode:
-        sys.stderr.write(r.stderr)
-        sys.exit('asar failed')
+    for a in asms:
+        r = subprocess.run([ASAR] + ['-D' + x for x in defs] + ['--no-title-check', '--fix-checksum=off', os.path.join(ROOT, 'asm', a), tmp], capture_output=True, text=True)
+        sys.stdout.write(r.stdout)
+        if r.returncode:
+            sys.stderr.write(r.stdout + r.stderr)
+            os.remove(tmp)
+            sys.exit('asar failed on ' + a)
     d = fix_checksum(open(tmp, 'rb').read())
     os.remove(tmp)
     open(out, 'wb').write(d)
@@ -200,9 +203,34 @@ def main():
     emit('un-squadron-gamer-rumble_for-fastrom', fast, gf)
     emit('un-squadron-gamer_for-fastrom', fast, gf_fast)
     emit('un-squadron-fastrom-gamer-rumble_for-stock', stock, gf, subdir='build/patches')
+    # DX extras layer ("opt"): performance pass (asm/opt.asm), convoy-mission skip (asm/cargoskip.asm) and the
+    # options layer (asm/lrsel.asm: LR CHANGE default ON, FIRE MODE, RUMBLE rows) and the DX default controls (asm/dxdefaults.asm). Disjoint from rumble and the Gamer sites.
+    EXTRAS = ('opt.asm', 'cargoskip.asm', 'dxdefaults.asm', 'lrsel.asm')
+    fo = asar(fast, os.path.join(ROOT, 'build', 'un-squadron-fastrom-opt.sfc'), EXTRAS)
+    # RUMBLE_ROW: the options screen gets a RUMBLE ON/OFF row and rumble.asm honours it (default ON)
+    fro = asar(fast, os.path.join(ROOT, 'build', 'un-squadron-fastrom-rumble-opt.sfc'), ('rumble.asm',) + EXTRAS, defs=('RUMBLE_ROW=1',))
+    # Equivalence references (tools/equiv.sh): the same ROMs with only the DX default controls, none of the speed
+    # work / options rows / fire mode, so every difference seen in a replay is the performance layer.
+    os.makedirs(os.path.join(ROOT, 'build', 'ref'), exist_ok=True)
+    ref_f = asar(fast, os.path.join(ROOT, 'build', 'ref', 'fastrom-defaults.sfc'), ('dxdefaults.asm',))
+    ref_fr = asar(fast, os.path.join(ROOT, 'build', 'ref', 'fastrom-rumble-defaults.sfc'), ('rumble.asm', 'dxdefaults.asm'))
+    open(os.path.join(ROOT, 'build', 'ref', 'fastrom-gamer-rumble-defaults.sfc'), 'wb').write(apply_gamer(ref_fr))
+    gfo = apply_gamer(fro)
+    open(os.path.join(ROOT, 'build', 'un-squadron-fastrom-gamer-rumble-opt.sfc'), 'wb').write(gfo)
+    flr = asar(fast, os.path.join(ROOT, 'build', 'un-squadron-fastrom-lrsel.sfc'), ('lrsel.asm',))
+    emit('un-squadron-opt_for-fastrom', fast, fo)
+    emit('un-squadron-rumble-opt_for-fastrom', fast, fro)
+    emit('un-squadron-gamer-rumble-opt_for-fastrom', fast, gfo)
+    emit('un-squadron-lrsel_for-fastrom', fast, flr)
+    emit('un-squadron-fastrom-rumble-opt_for-stock', stock, fro, subdir='build/patches')
+    emit('un-squadron-fastrom-gamer-rumble-opt_for-stock', stock, gfo, subdir='build/patches')
     for n, d in (('build/un-squadron-fastrom-rumble.sfc', fr),
                  ('build/un-squadron-rumble-slowrom.sfc', sr),
-                 ('build/un-squadron-fastrom-gamer-rumble.sfc', gf)):
+                 ('build/un-squadron-fastrom-gamer-rumble.sfc', gf),
+                 ('build/un-squadron-fastrom-opt.sfc', fo),
+                 ('build/un-squadron-fastrom-rumble-opt.sfc', fro),
+                 ('build/un-squadron-fastrom-gamer-rumble-opt.sfc', gfo),
+                 ('build/un-squadron-fastrom-lrsel.sfc', flr)):
         print('  %s CRC32 %08X SHA256 %s' % (n, crc(d), hashlib.sha256(d).hexdigest()))
 
 

@@ -671,17 +671,17 @@ vs_rm_off:
 lbl_sp:
     dw $4E0C : db 8 : db "SP PREV "
 btn_a:
-    dw $4E16 : db 1 : db "A"
+    dw $4E14 : db 1 : db "A"
 btn_b:
-    dw $4E16 : db 1 : db "B"
+    dw $4E14 : db 1 : db "B"
 btn_x:
-    dw $4E16 : db 1 : db "X"
+    dw $4E14 : db 1 : db "X"
 btn_y:
-    dw $4E16 : db 1 : db "Y"
+    dw $4E14 : db 1 : db "Y"
 btn_r:
-    dw $4E16 : db 1 : db "R"
+    dw $4E14 : db 1 : db "R"
 btn_l:
-    dw $4E16 : db 1 : db "L"
+    dw $4E14 : db 1 : db "L"
 btn_str:
     dw btn_a, btn_b, btn_x, btn_y, btn_r, btn_l
 sp_text_end:

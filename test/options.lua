@@ -1,9 +1,11 @@
--- DX options rows (asm/lrsel.asm): LR CHANGE (default ON), FIRE MODE (NORMAL / TURBO / AUTO), RUMBLE (ON / OFF),
--- the SP NEXT label, EXIT moved to row 26, the DX default controls. UNS_CASE=menu (title -> OPTION MODE, walk every row).
+-- DX options (asm/lrsel.asm): FIRE MODE (NORMAL / TURBO / AUTO), RUMBLE (ON / OFF) rows, and the remappable SP PREV
+-- row of the CONTROL PAD button config (under SP NEXT). EXIT at row 26, the DX default controls.
+-- UNS_CASE=menu (title -> OPTION MODE, walk every row).
 GOD = true
 dofile(os.getenv("UNS_DIR").."/glib.lua") dofile(os.getenv("UNS_DIR").."/scene.lua")
-local LR, RUM, FIRE, OROW, OHL = 0x0F812, 0x0F816, 0x0F817, 0x0F818, 0x0F819
+local SPPREV, RUM, FIRE, OROW, OHL = 0x0F81D, 0x0F816, 0x0F817, 0x0F818, 0x0F819
 local function hex(v) return string.format("%02x", v) end
+local function cfg() return string.format("V=%04x S=%04x N=%04x P=%04x", rd16(0x0FFD7), rd16(0x0FFD9), rd16(0x0FFDB), rd16(SPPREV)) end
 -- VRAM queue index $6E is 8 bit: a write that is lower than the previous one and not a reset to 0 is a wrap = overflow
 local lastq, maxq, wraps = 0, 0, 0
 emu.addMemoryCallback(function(addr, v)
@@ -11,56 +13,82 @@ emu.addMemoryCallback(function(addr, v)
   if v > maxq then maxq = v end
   lastq = v
 end, emu.callbackType.write, 0x6E, 0x6E, emu.cpuType.snes, W)
+local rows = { sound = false, spprev = false, spnext = false }
+emu.addMemoryCallback(function() rows.sound = true end, emu.callbackType.exec, 0x80C3D6, 0x80C3D6, emu.cpuType.snes, M)
+emu.addMemoryCallback(function() rows.spprev = true end, emu.callbackType.exec, 0x80FF46, 0x80FF46, emu.cpuType.snes, M)
+emu.addMemoryCallback(function() rows.spnext = true end, emu.callbackType.exec, 0x80C351, 0x80C351, emu.cpuType.snes, M)
+local function mv(b) rows.sound, rows.spprev, rows.spnext = false, false, false press(b, 4, 30) end
 run(function()
   step(200) press("start", 4, 30) press("down", 4, 30) press("start", 4, 150)
   shot("opt_open")
-  check("defaults: LR CHANGE on", rd(LR) == 1, hex(rd(LR)))
   check("defaults: FIRE MODE normal", rd(FIRE) == 0, hex(rd(FIRE)))
   check("defaults: RUMBLE on (muted flag 0)", rd(RUM) == 0, hex(rd(RUM)))
-  check("defaults: VULCAN Y, S.WEAPON B, CHANGE R", rd16(0x0FFD7) == 0x0040 and rd16(0x0FFD9) == 0x0080 and rd16(0x0FFDB) == 0x1000,
-        string.format("%04x %04x %04x", rd16(0x0FFD7), rd16(0x0FFD9), rd16(0x0FFDB)))
-  -- walk down to the SOUND MODE row (its wait loop $00:C3D6), then one more down = first DX row
-  local soundRow = false
-  emu.addMemoryCallback(function() soundRow = true end, emu.callbackType.exec, 0x80C3D6, 0x80C3D6, emu.cpuType.snes, M)
+  check("defaults: VULCAN Y, S.WEAPON B, SP NEXT R, SP PREV L", rd16(0x0FFD7) == 0x0040 and rd16(0x0FFD9) == 0x0080 and rd16(0x0FFDB) == 0x1000 and rd16(SPPREV) == 0x2000, cfg())
+  -- CONTROL PAD: down from GAME LEVEL to SP NEXT, then down = SP PREV
   local n = 0
-  while n < 10 do n = n + 1 soundRow = false press("down", 4, 30) if soundRow then break end end
-  check("reached SOUND MODE row", soundRow, n .. " downs")
+  while n < 6 and not rows.spnext do n = n + 1 mv("down") end
+  check("reached SP NEXT row", rows.spnext, n .. " downs")
+  shot("opt_spnext")
+  mv("down")
+  check("down from SP NEXT -> SP PREV row", rows.spprev)
+  shot("opt_spprev_L")
+  -- left / right cycle A B X Y R L like the stock rows
+  mv("right") check("SP PREV right: L -> A", rd16(SPPREV) == 0x8000, cfg()) shot("opt_spprev_right_A")
+  mv("right") check("SP PREV right: A -> B", rd16(SPPREV) == 0x0080, cfg())
+  mv("left")  check("SP PREV left: B -> A", rd16(SPPREV) == 0x8000, cfg())
+  mv("left")  check("SP PREV left: A -> L (wrap)", rd16(SPPREV) == 0x2000, cfg())
+  mv("left")  check("SP PREV left: L -> R (wrap)", rd16(SPPREV) == 0x1000, cfg())
+  mv("right") check("SP PREV right: R -> L (wrap)", rd16(SPPREV) == 0x2000, cfg())
+  -- pressing a button assigns it directly, like the stock rows (no swap: other rows keep their buttons)
+  mv("x") check("SP PREV <- X pressed", rd16(SPPREV) == 0x4000, cfg()) shot("opt_spprev_X")
+  check("SP PREV <- X: VULCAN / S.WEAPON / SP NEXT unchanged (stock rows do not swap either)", rd16(0x0FFD7) == 0x0040 and rd16(0x0FFD9) == 0x0080 and rd16(0x0FFDB) == 0x1000, cfg())
+  mv("a") check("SP PREV <- A pressed", rd16(SPPREV) == 0x8000, cfg())
+  mv("y") check("SP PREV <- Y pressed (Y is also VULCAN: allowed, as on the stock rows)", rd16(SPPREV) == 0x0040, cfg())
+  mv("b") check("SP PREV <- B pressed", rd16(SPPREV) == 0x0080, cfg())
+  mv("r") check("SP PREV <- R pressed", rd16(SPPREV) == 0x1000, cfg())
+  mv("l") check("SP PREV <- L pressed", rd16(SPPREV) == 0x2000, cfg())
+  mv("x") check("SP PREV <- X again (kept for the cursor checks)", rd16(SPPREV) == 0x4000, cfg())
+  -- cursor: SP PREV down -> SOUND MODE, up -> SP PREV; SP PREV up -> SP NEXT, down -> SP PREV
+  mv("down") check("down from SP PREV -> SOUND MODE row", rows.sound)
+  shot("opt_sound_from_spprev")
+  mv("up") check("up from SOUND MODE -> SP PREV row", rows.spprev) shot("opt_spprev_from_sound")
+  mv("up") check("up from SP PREV -> SP NEXT row", rows.spnext)
+  mv("down") check("down from SP NEXT -> SP PREV row (again)", rows.spprev)
+  mv("down") check("down from SP PREV -> SOUND MODE row (again)", rows.sound)
   shot("opt_sound")
-  press("down", 4, 30)
-  check("down from SOUND MODE -> LR CHANGE row", rd(OROW) == 0 and rd(OHL) == 1, hex(rd(OROW)) .. " " .. hex(rd(OHL)))
-  shot("opt_row_lr")
-  press("right", 4, 30) check("LR CHANGE right -> OFF", rd(LR) == 0) shot("opt_lr_off")
-  press("left", 4, 30) check("LR CHANGE left -> ON", rd(LR) == 1)
-  press("down", 4, 30)
-  check("down -> FIRE MODE row", rd(OROW) == 1 and rd(OHL) == 2, hex(rd(OROW)) .. " " .. hex(rd(OHL)))
-  press("right", 4, 30) check("FIRE MODE right -> TURBO", rd(FIRE) == 1) shot("opt_fire_turbo")
-  press("right", 4, 30) check("FIRE MODE right -> AUTO", rd(FIRE) == 2) shot("opt_fire_auto")
-  press("right", 4, 30) check("FIRE MODE right wraps -> NORMAL", rd(FIRE) == 0) shot("opt_fire_normal")
-  press("left", 4, 30) check("FIRE MODE left wraps -> AUTO", rd(FIRE) == 2)
-  press("left", 4, 30) check("FIRE MODE left -> TURBO", rd(FIRE) == 1)
-  press("left", 4, 30) check("FIRE MODE left -> NORMAL", rd(FIRE) == 0)
-  press("down", 4, 30)
-  check("down -> RUMBLE row", rd(OROW) == 2 and rd(OHL) == 3, hex(rd(OROW)) .. " " .. hex(rd(OHL)))
+  mv("down")
+  check("down from SOUND MODE -> FIRE MODE row", rd(OROW) == 0 and rd(OHL) == 1, hex(rd(OROW)) .. " " .. hex(rd(OHL)))
+  shot("opt_row_fire")
+  mv("right") check("FIRE MODE right -> TURBO", rd(FIRE) == 1) shot("opt_fire_turbo")
+  mv("right") check("FIRE MODE right -> AUTO", rd(FIRE) == 2) shot("opt_fire_auto")
+  mv("right") check("FIRE MODE right wraps -> NORMAL", rd(FIRE) == 0) shot("opt_fire_normal")
+  mv("left") check("FIRE MODE left wraps -> AUTO", rd(FIRE) == 2)
+  mv("left") check("FIRE MODE left -> TURBO", rd(FIRE) == 1)
+  mv("left") check("FIRE MODE left -> NORMAL", rd(FIRE) == 0)
+  mv("down")
+  check("down -> RUMBLE row", rd(OROW) == 1 and rd(OHL) == 2, hex(rd(OROW)) .. " " .. hex(rd(OHL)))
   shot("opt_row_rumble")
-  press("right", 4, 30) check("RUMBLE right -> OFF (muted 1)", rd(RUM) == 1) shot("opt_rumble_off")
-  press("left", 4, 30) check("RUMBLE left -> ON (muted 0)", rd(RUM) == 0) shot("opt_rumble_on")
-  press("right", 4, 30)                                   -- leave it OFF to prove it survives the screen change
-  press("down", 4, 30)
+  mv("right") check("RUMBLE right -> OFF (muted 1)", rd(RUM) == 1) shot("opt_rumble_off")
+  mv("left") check("RUMBLE left -> ON (muted 0)", rd(RUM) == 0) shot("opt_rumble_on")
+  mv("right")                                   -- leave it OFF to prove it survives the screen change
+  mv("down")
   shot("opt_exit")
   check("down -> EXIT (cursor left our rows)", rd(OHL) == 0, hex(rd(OHL)))
-  press("up", 4, 30)
-  check("up from EXIT -> last DX row", rd(OROW) == 2 and rd(OHL) == 3, hex(rd(OROW)) .. " " .. hex(rd(OHL)))
-  press("up", 4, 30) press("up", 4, 30) press("up", 4, 30)
-  check("up x3 -> SOUND MODE row", rd(OHL) == 0 and rd(OROW) == 0, hex(rd(OROW)) .. " " .. hex(rd(OHL)))
+  mv("up")
+  check("up from EXIT -> last DX row", rd(OROW) == 1 and rd(OHL) == 2, hex(rd(OROW)) .. " " .. hex(rd(OHL)))
+  mv("up") mv("up")
+  check("up x2 -> SOUND MODE row", rows.sound and rd(OHL) == 0, hex(rd(OROW)) .. " " .. hex(rd(OHL)))
   shot("opt_up_sound")
-  press("left", 4, 30) press("left", 4, 30)                -- stock SOUND MODE toggle still works
-  press("down", 4, 30) press("down", 4, 30) press("down", 4, 30) press("down", 4, 30)   -- EXIT
+  mv("up") check("up from SOUND MODE -> SP PREV row (kept X)", rows.spprev and rd16(SPPREV) == 0x4000, cfg())
+  shot("opt_spprev_X_again")
+  mv("l") check("SP PREV <- L (back to default)", rd16(SPPREV) == 0x2000, cfg())
+  mv("down") mv("down") mv("down") mv("down")   -- SOUND, FIRE, RUMBLE, EXIT
   press("start", 4, 60)                                    -- leave the options
   shot("opt_left")
-  check("values kept after leaving", rd(LR) == 1 and rd(FIRE) == 0 and rd(RUM) == 1, hex(rd(LR)) .. hex(rd(FIRE)) .. hex(rd(RUM)))
+  check("values kept after leaving", rd(FIRE) == 0 and rd(RUM) == 1 and rd16(SPPREV) == 0x2000, hex(rd(FIRE)) .. hex(rd(RUM)))
   check("VRAM queue never wrapped (max index " .. maxq .. ")", wraps == 0 and maxq < 256, "wraps " .. wraps)
   press("up", 4, 20)
   bootToNode(0)
-  check("in stage with the options kept", rd(0xA8) == 0x88 and rd(RUM) == 1 and rd(LR) == 1, hex(rd(0xA8)))
+  check("in stage with the options kept", rd(0xA8) == 0x88 and rd(RUM) == 1 and rd16(SPPREV) == 0x2000, hex(rd(0xA8)))
   finish(#FAIL == 0 and 0 or 1)
 end)

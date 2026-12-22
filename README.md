@@ -8,9 +8,9 @@ the **DX extras** layer:
   without changing gameplay (verified frame by frame against FastROM+rumble);
 - a **convoy-mission skip**: hold Select for 2 seconds to end the timed
   supply-truck mission with the full reward (a "SKIP" progress bar shows while held);
-- **DX options** on the OPTION MODE screen: **LR CHANGE** (L/R special-weapon
-  cycling, default ON), **FIRE MODE** (NORMAL / TURBO / AUTO, default NORMAL) and
-  **RUMBLE** (ON / OFF, default ON, only in the builds that have rumble);
+- **DX options** on the OPTION MODE screen: a remappable **SP PREV** button-config
+  row under SP NEXT (default L), **FIRE MODE** (NORMAL / TURBO / AUTO, default
+  NORMAL) and **RUMBLE** (ON / OFF, default ON, only in the builds that have rumble);
 - **DX default controls**: Y = shot, B = special, R = next special weapon, L =
   previous (the stock defaults were B shot, Y special, X next). The button
   config's special-weapon-change label reads **SP NEXT** instead of CHANGE.
@@ -139,7 +139,7 @@ x 5,500 with a heavy bot. The only differences:
 
 The reference ROMs (`build/ref/`, from `tools/build.py`) are FastROM (+ Gamer) + rumble
 with only the DX **default controls** (Y shot, B special, R next); no options code,
-no speed code. With no pad input, FIRE MODE NORMAL and LR CHANGE ON, nothing but the
+no speed code. With no pad input and FIRE MODE NORMAL, nothing but the
 NMI counter differs, in all 5 stages x 6,000 game frames, on both the plain and Gamer ROMs.
 
 The equivalence checker ignores DP scratch `$20-$2F` (verified dead outside
@@ -251,25 +251,30 @@ the mission has ended, with the clock controller gone, or in the shop and menus.
 
 ## DX options and controls (`asm/lrsel.asm`, `asm/dxdefaults.asm`)
 
-OPTION MODE (title -> OPTION MODE) has three new single-line rows between
-SOUND MODE and EXIT (EXIT moved down to row 26): **LR CHANGE**, **FIRE MODE**
-and **RUMBLE** (RUMBLE only in builds with rumble). Up/down moves, left/right
-changes the value. The values are RAM flags at `$7EF812` / `$7EF817` /
-`$7EF816`, cleared at power-on and, like the stock options, kept over a soft
-reset.
+OPTION MODE (title -> OPTION MODE) adds a **SP PREV** row to the CONTROL PAD
+button config, directly under SP NEXT, plus two new single-line rows between
+SOUND MODE and EXIT (EXIT moved down to row 26): **FIRE MODE** and **RUMBLE**
+(RUMBLE only in builds with rumble). The earlier LR CHANGE ON/OFF row is gone.
+Up/down moves the cursor (SP NEXT -> SP PREV -> SOUND MODE, and back up).
+On SP PREV, left/right cycles the assigned button A B X Y R L (with wrap), and
+pressing A/B/X/Y/R/L assigns that button directly, exactly like the stock
+button-config rows. Like the stock rows there is no swap: one button may be
+assigned to several actions. The SP PREV button is shown as its letter in the
+same column as the stock rows. The values are RAM at `$7EF81D-$7EF81E` (SP PREV
+mask) / `$7EF817` / `$7EF816`, set to the defaults at power-on and, like the
+stock options, kept over a soft reset.
 
 **Default controls** (CONTROL PAD): **VULCAN = Y, S.WEAPON = B, SP NEXT = R**,
-with LR CHANGE ON so **L = previous special weapon**. (Stock: VULCAN B, S.WEAPON
-Y, CHANGE X.) X is unassigned by default. The button-config label of the stock
+**SP PREV = L**. (Stock: VULCAN B, S.WEAPON Y, CHANGE X.) X is unassigned by default. The button-config label of the stock
 "CHANGE" action is now **SP NEXT** (same length as the font allows; the action
 is unchanged: it selects the next slot).
 
-**LR CHANGE** (default **ON**): in flight, **R** selects the next owned special
-weapon and **L** the previous, with wrap-around. Empty slots and slots with no
-ammo are skipped; the HUD update and sound `$3A` are the stock ones. Holding the
-button moves one step; R when assigned to SP NEXT never double-steps. A shoulder
-button assigned to VULCAN or S.WEAPON keeps only that role. Never during
-attract/demo. OFF = stock behaviour (L unused).
+**SP PREV** (default **L**): in flight, the SP NEXT button selects the next owned
+special weapon and the SP PREV button the previous, with wrap-around, also after
+remapping (e.g. SP PREV = X or A). Empty slots and slots with no ammo are
+skipped; the HUD update and sound `$3A` are the stock ones. Each press moves one
+step; holding moves once. If the same button is SP NEXT and SP PREV, or both are
+pressed together, it moves one step back. Never during attract/demo.
 
 **FIRE MODE** (default **NORMAL**): NORMAL is exactly the stock game.
 **TURBO** fires continuously while the shot button is held; **AUTO** fires
@@ -323,13 +328,14 @@ Headless Mesen2 under a private Xvfb (no GUI on the host display):
     - releasing early cancels (counter and indicator cleared);
     - Start is a plain pause (tap pauses and unpauses, holding Start does nothing);
     - no skip in other stages, while paused, or in attract.
-  - `test/options.lua`: walks title -> OPTION MODE: defaults (LR CHANGE ON,
-    FIRE MODE NORMAL, RUMBLE ON, Y/B/R), every row's values and wrap, EXIT, the
+  - `test/options.lua`: walks title -> OPTION MODE: defaults (SP PREV L,
+    FIRE MODE NORMAL, RUMBLE ON, Y/B/R/L), SP PREV remap by left/right and direct
+    button presses, cursor down/up through SP NEXT / SP PREV / SOUND MODE, every row's values and wrap, EXIT, the
     VRAM text queue never wrapping, values kept into a stage; screenshots of every row.
   - `test/lrsel.lua`: DX defaults (R next, L previous, X nothing, no double
-    step), then with CHANGE poked to X: stock cycling, OFF ignores L/R, ON: R next
-    / L previous with wrap and skipping, hold = one step, R+X = one step; fire,
-    special, attract gate and pause still work; CHANGE on R keeps the stock role.
+    step), hold = one step; SP PREV poked to X and to A: the new button steps
+    back, L no longer does; SP NEXT poked to X; L+X together and the same button
+    on both = one step back; fire, special, attract gate and pause still work.
   - `test/firemode.lua`: NORMAL = stock tapping, TURBO and AUTO = 34 shots / 300
     frames at a constant 9-frame interval, bullet cap unchanged, no shots paused,
     identical shot counts in demo for all three modes.

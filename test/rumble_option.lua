@@ -21,8 +21,8 @@ run(function()
   emu.addMemoryCallback(function() soundRow = true end, emu.callbackType.exec, 0x80C3D6, 0x80C3D6, emu.cpuType.snes, M)
   local n = 0
   while n < 10 do n = n + 1 soundRow = false press("down", 4, 30) if soundRow then break end end
-  press("down", 4, 30) press("down", 4, 30) press("down", 4, 30)    -- LR CHANGE, FIRE MODE, RUMBLE
-  check("on the RUMBLE row", rd(OROW) == 2 and rd(OHL) == 3)
+  press("down", 4, 30) press("down", 4, 30)                    -- FIRE MODE, RUMBLE (LR CHANGE row removed; SP PREV sits above SOUND MODE)
+  check("on the RUMBLE row", rd(OROW) == 1 and rd(OHL) == 2)
   if MODE == "off" then press("right", 4, 30) end
   check("RUMBLE flag as set from the screen", rd(RUM) == (MODE == "off" and 1 or 0), string.format("%02x", rd(RUM)))
   shot("rumble_row_" .. MODE)

@@ -268,7 +268,7 @@ mc_draw:                    ; replaces the start of opt_draw (JSR in bank $8D): 
     beq .cash
     phb
     pha
-    lda #$8D
+    lda #$84                ; options text bank
     pha
     plb
     pla
@@ -357,5 +357,5 @@ mc_vs_on:
 mc_vs_off:
     dw !CASHVRAM+19 : db 3 : db "OFF"
 mc_end:
-    assert mc_end <= $850000, "mapcash code overflows bank 04"
+    assert mc_end <= $84FF40, "mapcash code overlaps options text at $84:FF40"
 print "mapcash: $80:FE80-", hex(mc_b0_end), " $84:FCD0-", hex(mc_end)

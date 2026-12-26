@@ -49,8 +49,8 @@
 ;;   $01:8DBA  EXIT label VRAM address (stock table)  row 25 -> row 26
 ;;   $01:8E12  CONTROL PAD label "CHANGE  " -> "SP NEXT " (it selects the NEXT special weapon)
 ;; Free ROM: $80:FEA0-$80:FEDF, $80:FEE1-$80:FF3B and $80:FF3C-$80:FF9F (bank-0 tail fill; task code that yields via
-;; $00:81DD and calls $00:8709 must live in bank 0), $8D:FD40-$8D:FFFF (bank-0D tail zero fill; never read in any
-;; surveyed run).
+;; $00:81DD and calls $00:8709 must live in bank 0), $8D:FD40-$8D:FFFF (bank-0D tail zero fill; the bank-0D
+;; graphics DMA ends at $8D:FD3F), $84:FF40-$84:FFFF (options text, after mapcash).
 ;; WRAM: $7EF812-3 previous raw pad ($9B/$9C), $7EF814-5 print temps, $7EF816 rumble muted (1 = muted),
 ;;       $7EF817 fire mode, $7EF818 cursor row, $7EF819 highlighted row + 1 ($80 = draw all), $7EF81A draw param,
 ;;       $7EF81D-E SP PREV button mask (pad bit, $2000 = L). (cargoskip.asm uses $7EF810-1, $7EF81B-C.)
@@ -494,7 +494,8 @@ opt_draw_cont:
 lr_labelfar:                ; our labels, attribute $20 like the other labels; everything gets drawn normal next
     php
     phb
-    phk
+    lda #$84                ; options text bank
+    pha
     plb
     rep #$10
     ldy.w #lbl_fire
@@ -528,9 +529,11 @@ sp_norm:                    ; draw the SP PREV row normal (from the stock "all r
     lda #$28
 sp_draw:                    ; m8 x8: A = attribute ($24 highlighted, $28 normal)
     phb
-    phk
-    plb
     pha
+    lda #$84                ; options text bank
+    pha
+    plb
+    lda 1,s                 ; restore attribute for the SP PREV label
     rep #$10
     ldy.w #lbl_sp
     jsr lr_put
@@ -539,7 +542,7 @@ sp_draw:                    ; m8 x8: A = attribute ($24 highlighted, $28 normal)
                             ; a zero-length queue entry = 65536-byte DMA, NMI never ends)
     pla
     jsr lr_put
-    sep #$10
+    ; lr_put returns with 8-bit X/Y
     plb
     plp
     rtl
@@ -607,7 +610,7 @@ sp_input:                   ; m8 x8: C = 1 if left / right / a button press chan
     plp
     sec
     rtl
-lr_put:                     ; m8 x16, DB = this bank, Y = string [vram lo, vram hi, count, chars], A = attribute.
+lr_put:                     ; m8 x16, DB = $84 (options text), Y = string [vram lo, vram hi, count, chars], A = attribute.
     sta.l !LR_T0            ; Appends one entry to the VRAM queue at $0400 + $6E, as $00:860A does.
     rep #$20                ; X = $6E (8-bit index) without touching Y
     lda.b $6E
@@ -646,12 +649,17 @@ lr_put:                     ; m8 x16, DB = this bank, Y = string [vram lo, vram 
     stx.b $6E
     rts
 
+lr_far_end:
+    assert lr_far_end <= $8E0000, "lrsel code overflows bank 0D"
+print "lrsel: $80:FEA0-", hex(lr_p1_end), " $80:FEE1-", hex(lr_p2_end), " $80:FF3C-", hex(sp_p3_end), " $8D:FD40-", hex(lr_far_end)
+
 ;; text tilemap $4C00 (32 x 32, ASCII font, the font has no "/"): SOUND MODE is row 18 col 10, its value row 20 col 12.
 ;; Ours: label col 8, value col 19, rows 22 (FIRE MODE), 23 (RUMBLE). EXIT row 26 col 14.
 ;; SP PREV: CONTROL PAD rows VULCAN 13, S.WEAPON 14, SP NEXT 15 (labels col 10-12, buttons col 20); ours row 16.
-;; SP PREV text lives in the bank-0D zero fill $0D:F6EF-$0D:F787 (untouched in the CDL survey)
-org $8DF6F0
-    assert read1($0DF6EF) == $00 && read1($0DF787) == $00, "lrsel: bank 0D $F6EF area is not free"
+;; Text lives after mapcash in the bank-04 tail fill. Do not use $0D:EE40-$0D:FD3F:
+;; those bytes (including zero fill) are DMA'd into sprite VRAM.
+org $84FF40
+    assert read4($04FF40) == $FFFFFFFF && read4($04FF60) == $00000000 && read4($04FF80) == $FFFFFFFF && read4($04FFA0) == $00000000 && read4($04FFC0) == $FFFFFFFF, "lrsel: bank 04 options text area is not free"
 lbl_fire:
     dw $4EC8 : db 9 : db "FIRE MODE"
 lbl_rum:
@@ -683,9 +691,5 @@ btn_l:
 btn_str:
     dw btn_a, btn_b, btn_x, btn_y, btn_r, btn_l
 sp_text_end:
-    assert sp_text_end <= $8DF788, "lrsel SP PREV text overflows $0D:F787"
-lr_far_end:
-    assert lr_far_end <= $8E0000, "lrsel code overflows bank 0D"
-print "lrsel: $80:FEA0-", hex(lr_p1_end), " $80:FEE1-", hex(lr_p2_end), " $80:FF3C-", hex(sp_p3_end), " $8D:FD40-", hex(lr_far_end)
-
+    assert sp_text_end <= $850000, "lrsel options text overflows bank 04"
 incsrc "mapcash.asm"

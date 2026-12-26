@@ -31,6 +31,8 @@ local function mv(b) rows.sound, rows.spprev, rows.spnext = false, false, false 
 run(function()
   step(200) press("start", 4, 30) press("down", 4, 30) press("start", 4, 150)
   shot("opt_open")
+  check("SP PREV label initially visible", vtext(0x4E0C, 8) == "SP PREV " and vattr(0x4E0C) == 0x28 and vattr(0x4E13) == 0x28,
+    vtext(0x4E0C, 8) .. " attr " .. hex(vattr(0x4E0C)))
   check("defaults: FIRE MODE normal", rd(FIRE) == 0, hex(rd(FIRE)))
   check("defaults: RUMBLE on (muted flag 0)", rd(RUM) == 0, hex(rd(RUM)))
   check("defaults: INF CASH on", rd(CASH) == 0, hex(rd(CASH)))
@@ -46,6 +48,8 @@ run(function()
   mv("down")
   check("down from SP NEXT -> SP PREV row", rows.spprev)
   shot("opt_spprev_L")
+  check("SP PREV label highlighted", vtext(0x4E0C, 8) == "SP PREV " and vattr(0x4E0C) == 0x24 and vattr(0x4E13) == 0x24,
+    vtext(0x4E0C, 8) .. " attr " .. hex(vattr(0x4E0C)))
   -- left / right cycle A B X Y R L like the stock rows
   mv("right") check("SP PREV right: L -> A", rd16(SPPREV) == 0x8000, cfg()) shot("opt_spprev_right_A")
   mv("right") check("SP PREV right: A -> B", rd16(SPPREV) == 0x0080, cfg())

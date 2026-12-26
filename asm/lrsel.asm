@@ -67,9 +67,9 @@ lorom
 !OHL     = $7EF819
 
 if defined("RUMBLE_ROW")
-    !NROWS = 2
+    !NROWS = 3
 else
-    !NROWS = 1
+    !NROWS = 2
 endif
 
 macro chk(addr, b0, b1, b2)
@@ -84,7 +84,7 @@ org $80FCBA
 %chk($008A5D, $E2, $10, $A2)
 assert read1($008A60) == $06, "lrsel: unexpected bytes at $00:8A5D"
 org $808A5D
-    jsl lr_cold
+    jsl mc_cold
 
 %chk($00C36A, $A5, $9F, $89)
 assert read1($00C36D) == $04, "lrsel: unexpected bytes at $00:C36A"
@@ -97,7 +97,7 @@ org $80C3E5
 
 %chk($00C1ED, $20, $0A, $86)
 org $80C1ED
-    jsr lr_label
+    jsr mc_label0
 
 %chk($00C3DB, $A5, $9F, $89)
 org $80C3DB
@@ -202,7 +202,7 @@ lr_enter:                   ; A = row. Same shape as the SOUND MODE row ($00:C3C
     bra .snd
 +   and #$03                ; left / right: A = 1 right, 2 left
     beq .wait
-    jsl opt_toggle
+    jsl mc_toggle
 .snd:
     lda #$2F
     jsr.w $8709
@@ -462,10 +462,8 @@ endif
     plp
     rtl
 opt_draw:                   ; m8 x8: A = attribute ($24 highlighted, $28 normal), X = row: that row's value text
-    phb
-    phk
-    plb
-    pha
+    jml mc_draw             ; asm/mapcash.asm: INF CASH row, or the original PHB / PHK / PLB / PHA
+opt_draw_cont:
     rep #$10
     cpx.w #$0000
     beq .fire
@@ -689,3 +687,5 @@ sp_text_end:
 lr_far_end:
     assert lr_far_end <= $8E0000, "lrsel code overflows bank 0D"
 print "lrsel: $80:FEA0-", hex(lr_p1_end), " $80:FEE1-", hex(lr_p2_end), " $80:FF3C-", hex(sp_p3_end), " $8D:FD40-", hex(lr_far_end)
+
+incsrc "mapcash.asm"

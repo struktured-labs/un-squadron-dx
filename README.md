@@ -11,6 +11,10 @@ the **DX extras** layer:
 - **DX options** on the OPTION MODE screen: a remappable **SP PREV** button-config
   row under SP NEXT (default L), **FIRE MODE** (NORMAL / TURBO / AUTO, default
   NORMAL) and **RUMBLE** (ON / OFF, default ON, only in the builds that have rumble);
+- **INF CASH**: an OPTION MODE toggle (default ON) that keeps money at the maximum
+  after the first four stages, the submarine and both roaming plane threats are cleared;
+- **overworld convoy destroy**: hold Select for 1 second on a supply truck on the
+  world map to destroy it and collect the convoy clear bonus;
 - **DX default controls**: Y = shot, B = special, R = next special weapon, L =
   previous (the stock defaults were B shot, Y special, X next). The button
   config's special-weapon-change label reads **SP NEXT** instead of CHANGE.
@@ -47,7 +51,7 @@ You need an unheadered **U.N. Squadron (USA)** ROM (1,048,576 bytes).
 | `patches/un-squadron-lrsel_for-fastrom.ips` / `.bps` | FastROM ROM | FastROM + DX options layer only |
 
 "DX extras" = performance pass + convoy skip + DX options and default controls
-(`asm/opt.asm`, `asm/cargoskip.asm`, `asm/lrsel.asm`, `asm/dxdefaults.asm`). The extras are FastROM-only (no SlowROM
+(`asm/opt.asm`, `asm/cargoskip.asm`, `asm/lrsel.asm`, `asm/mapcash.asm`, `asm/dxdefaults.asm`). The extras are FastROM-only (no SlowROM
 port).
 
 IPS and BPS are equivalent; use whichever your patcher supports (Flips, beat, etc.).
@@ -66,10 +70,10 @@ then ours.
 | FastROM + rumble | `7CED6519` | `d44887700243b9e4f18976a72fd88aa5dda2a23dbba301f83d3a2bc5a795bf42` |
 | FastROM + Gamer forced + rumble | `16183090` | `df9c32e60d9a9fc5b621de4210ea1c9b9d0dc2c817a106feb03f2d054335c5e8` |
 | Stock + rumble only (SlowROM) | `8A8540B2` | `54588adf6ddcba2d160ca705348cca999087d8e2fa3307a640ae3948667de335` |
-| FastROM + rumble + DX extras | `3F2338E5` | `7e2c696458e1c9f2139e9c4eac90ff5d18c1d6136beb54262079850f89a5bd50` |
-| FastROM + Gamer forced + rumble + DX extras | `6AE1BDF9` | `ed284eb7a71c580328b6c0b913d92fa39815478b01689cfd4ca74e6d013411b3` |
-| FastROM + DX extras (no rumble) | `1C2455A3` | `2d45519295e257cae1a35a3b602082ffdce0488a8f17f993a0f3c90e2add5557` |
-| FastROM + DX options layer only (no perf pass) | `9FB40D27` | `548216216896dfa675d26536bd32296ce093ec3398d09081a78244fb5c25f440` |
+| FastROM + rumble + DX extras | `73FC6B2D` | `1e3be7f2b3a4312ec027e04f02b3866fbb2f2fcb34ef84d2fa610ef396b8b5e5` |
+| FastROM + Gamer forced + rumble + DX extras | `D41D855B` | `fe4dd2bb24e2f069a831ae79d4389d229c4b4d55df9f7232435e61ad640c7c4c` |
+| FastROM + DX extras (no rumble) | `DFCC290C` | `6b4bd08660ce71fb5cc6cb4fbc9eaa88594378bda67c6050ef5a2af37c35bce1` |
+| FastROM + DX options layer only (no perf pass) | `EA84B20C` | `0188e1da2e3960bdd4e4cd080b3f177494f476a4abf291944c75c53226310722` |
 
 ## Rumble
 
@@ -249,12 +253,37 @@ real full clear.
 Never active outside stage `$09`, while paused, in attract/demo (`$00A7`), once
 the mission has ended, with the clock controller gone, or in the shop and menus.
 
+## Mid-game INF CASH and overworld convoy destroy (`asm/mapcash.asm`)
+
+Both features are included in every build with the DX options layer, with or
+without rumble.
+
+**INF CASH** (OPTION MODE, under RUMBLE, or under FIRE MODE in builds without
+rumble; default **ON**): left/right switches it ON / OFF. When ON, money is set to
+**$9,999,900** (BCD `$D9 $D8 $D7` = `09 99 99`, the largest amount the shop and
+HUD display) once the first four main stages (map slots 0, 1, 2, 6), both roaming
+plane threats (slots 7, 8) and the submarine (slot 9) are cleared. Money is topped
+up on entering and while on the world map, on entering the shop, and after every
+shop purchase or sale. OFF leaves the stock economy unchanged. The flag
+`$7EF81F` (0 = ON, 1 = OFF) is initialized together with FIRE MODE and RUMBLE.
+Never active in attract/demo.
+
+**Overworld convoy destroy**: on the world map, hold **Select** for 60 game frames
+(1 second) while the cursor is on a selectable supply truck (slots 10-13).
+Releasing early cancels, and moving the cursor restarts the count. The truck is
+destroyed with the stock explosion sound `$43`, the stock convoy clear bonus of
+**$20,000** is awarded (capped at $9,999,900), and the map runs the same
+post-clear transition as a completed convoy mission, so the truck respawns and
+the other map units move normally. Select must be released before another convoy
+can be destroyed. Other nodes and hidden or inactive trucks are unaffected. The
+in-stage convoy skip still works as before.
+
 ## DX options and controls (`asm/lrsel.asm`, `asm/dxdefaults.asm`)
 
 OPTION MODE (title -> OPTION MODE) adds a **SP PREV** row to the CONTROL PAD
-button config, directly under SP NEXT, plus two new single-line rows between
-SOUND MODE and EXIT (EXIT moved down to row 26): **FIRE MODE** and **RUMBLE**
-(RUMBLE only in builds with rumble). The earlier LR CHANGE ON/OFF row is gone.
+button config, directly under SP NEXT, plus three new single-line rows between
+SOUND MODE and EXIT (EXIT moved down to row 26): **FIRE MODE**, **RUMBLE**
+(RUMBLE only in builds with rumble) and **INF CASH**. The earlier LR CHANGE ON/OFF row is gone.
 Up/down moves the cursor (SP NEXT -> SP PREV -> SOUND MODE, and back up).
 On SP PREV, left/right cycles the assigned button A B X Y R L (with wrap), and
 pressing A/B/X/Y/R/L assigns that button directly, exactly like the stock
@@ -342,6 +371,11 @@ Headless Mesen2 under a private Xvfb (no GUI on the host display):
   - `test/rumble_option.lua`: RUMBLE set through the real options screen: ON
     pulses and `$4201` writes; OFF gives zero pulses, zero `$4201` writes and
     zero `$4016` accesses.
+  - `test/mapcash.lua`: INF CASH stays inactive until all seven required map
+    nodes are cleared, tops up money on the map and in the shop when ON, and
+    leaves the stock economy alone when switched OFF in OPTION MODE; holding
+    Select on the world map destroys only selectable convoys, awards $20,000,
+    respawns the truck, and does not repeat until Select is released.
   - `tools/equiv.sh`: WRAM equivalence against the `build/ref/` FastROM+rumble
     references with the DX default controls (see Performance pass).
 

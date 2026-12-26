@@ -19,6 +19,8 @@ for rt in R G; do
   for c in skip cancel legit tap stage attract; do job $rt/cargoskip-$c $rom test/cargoskip.lua UNS_CASE=$c UNS_BOT=heavy; done
   job $rt/lrsel-flight $rom test/lrsel.lua UNS_CASE=flight
   job $rt/options-menu $rom test/options.lua UNS_CASE=menu
+  job $rt/mapcash-on   $rom test/mapcash.lua UNS_CASE=on UNS_RAM=Random
+  job $rt/mapcash-off  $rom test/mapcash.lua UNS_CASE=off
   job $rt/firemode $rom test/firemode.lua
   for m in on off; do job $rt/rumble-$m $rom test/rumble_option.lua UNS_RUMBLE=$m UNS_BOT=heavy; done
   for m in 0 1 2; do job $rt/firedemo-$m $rom test/firemode.lua UNS_DEMO=$m; done
@@ -26,6 +28,7 @@ done
 job R/rumble-death $R test/rumble.lua UNS_SCENARIO=death
 job R/perf $R test/perf.lua
 job G/boot-gamer $G test/boot_gamer.lua
+job N/options-menu build/un-squadron-fastrom-opt.sfc test/options.lua UNS_CASE=menu UNS_NORUMBLE=1 UNS_RAM=AllOnes
 wait
 rc=0
 for d in $(find "$OUT" -mindepth 2 -maxdepth 2 -type d | sort); do

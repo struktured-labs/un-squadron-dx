@@ -26,7 +26,9 @@ run(function()
   if MODE == "off" then press("right", 4, 30) end
   check("RUMBLE flag as set from the screen", rd(RUM) == (MODE == "off" and 1 or 0), string.format("%02x", rd(RUM)))
   shot("rumble_row_" .. MODE)
-  press("down", 4, 30) press("start", 4, 60)
+  press("down", 4, 30)                                         -- INF CASH
+  check("down from RUMBLE -> INF CASH", rd(OROW) == 2 and rd(OHL) == 3)
+  press("down", 4, 30) press("start", 4, 60)                   -- EXIT
   press("up", 4, 20)
   
   bootToNode(0)

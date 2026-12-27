@@ -206,7 +206,7 @@ def main():
     # DX extras layer ("opt"): performance pass (asm/opt.asm), convoy-mission skip (asm/cargoskip.asm) and the
     # options layer (asm/lrsel.asm: LR CHANGE default ON, FIRE MODE, RUMBLE rows), the DX default controls (asm/dxdefaults.asm)
     # and the Mickey tweaks (asm/mickey.asm: 4.00 s recovery at 3 HP, Mickey-only reload barrels). Disjoint from rumble and the Gamer sites.
-    EXTRAS = ('opt.asm', 'cargoskip.asm', 'dxdefaults.asm', 'lrsel.asm', 'mickey.asm')
+    EXTRAS = ('opt.asm', 'cargoskip.asm', 'dxdefaults.asm', 'lrsel.asm', 'mickey.asm', 'quips.asm')
     fo = asar(fast, os.path.join(ROOT, 'build', 'un-squadron-fastrom-opt.sfc'), EXTRAS)
     # RUMBLE_ROW: the options screen gets a RUMBLE ON/OFF row and rumble.asm honours it (default ON)
     fro = asar(fast, os.path.join(ROOT, 'build', 'un-squadron-fastrom-rumble-opt.sfc'), ('rumble.asm',) + EXTRAS, defs=('RUMBLE_ROW=1',))

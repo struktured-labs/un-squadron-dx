@@ -36,6 +36,11 @@ for p in 0 1 2; do
 done
 job G/mickey-recover-1 $G test/mickey.lua UNS_CASE=recover UNS_PILOT=1
 job G/mickey-drop-1-1 $G test/mickey.lua UNS_CASE=drop UNS_NODE=1 UNS_PILOT=1
+# Area 88 pilot quips (asm/quips.asm): 19 scripts, natural first clear, BCD $10, and stock text after the quote
+for c in natural shin1 shin2 shin3 shin4 shin5 shinC mickey1 mickey2 mickey3t mickey3o mickey4 mickey5 mickeyC greg1 greg2 greg3 greg4 greg5 gregC bcd10 stock; do
+  job R/quips-$c $R test/quips.lua UNS_CASE=$c
+  job G/quips-$c $G test/quips.lua UNS_CASE=$c
+done
 wait
 rc=0
 for d in $(find "$OUT" -mindepth 2 -maxdepth 2 -type d | sort); do

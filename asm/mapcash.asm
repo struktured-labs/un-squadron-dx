@@ -50,6 +50,9 @@ mc_label0:                  ; options init: flush the stock labels, then draw ou
 mc_map0:
     jsl mc_map
     jmp.w $86D8
+mc_fade:                    ; stock fade-out to forced blank ($76 = $80); must run in bank 0 because it yields via $81DD
+    jsr.w $853C
+    rtl
 mc_b0_end:
     assert mc_b0_end <= $80FEA0, "mapcash bank-0 trampolines overflow"
 
@@ -190,6 +193,8 @@ mc_loop:
     jsr mc_pay
     lda #$01
     sta.l !MC_SND
+    jsl mc_fade             ; $00:B239 queues the BG3 font reload ($86D8: $1100 bytes to VRAM $4000) before the
+                            ; fade in $BB65; the stock callers reach $B224 only after fading out, so fade first
     ply
     plx
     plp

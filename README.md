@@ -277,7 +277,10 @@ Releasing early cancels, and moving the cursor restarts the count. The truck is
 destroyed with the stock explosion sound `$43`, the stock convoy clear bonus of
 **$20,000** is awarded (capped at $9,999,900), and the map runs the same
 post-clear transition as a completed convoy mission, so the truck respawns and
-the other map units move normally. Select must be released before another convoy
+the other map units move normally. The screen first fades out with the stock
+fade (as it does when returning from a cleared mission), so the map rebuild's
+font reload is never visible; without that fade the "Select your target area!"
+text was briefly garbled. Select must be released before another convoy
 can be destroyed. Other nodes and hidden or inactive trucks are unaffected. The
 in-stage convoy skip still works as before.
 

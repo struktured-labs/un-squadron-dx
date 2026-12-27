@@ -15,6 +15,9 @@ the **DX extras** layer:
   after the first four stages, the submarine and both roaming plane threats are cleared;
 - **overworld convoy destroy**: hold Select for 1 second on a supply truck on the
   world map to destroy it and collect the convoy clear bonus;
+- **Mickey tweaks**: Mickey's post-hit recovery at 3 HP is 4.00 s (240 frames) instead of about 4.94 s;
+  the hidden money drops in the Cavern, Stealth Bomber and Forest stages become reload barrels,
+  only when Mickey is the pilot. Shin and Greg are unchanged;
 - **DX default controls**: Y = shot, B = special, R = next special weapon, L =
   previous (the stock defaults were B shot, Y special, X next). The button
   config's special-weapon-change label reads **SP NEXT** instead of CHANGE.
@@ -70,9 +73,9 @@ then ours.
 | FastROM + rumble | `7CED6519` | `d44887700243b9e4f18976a72fd88aa5dda2a23dbba301f83d3a2bc5a795bf42` |
 | FastROM + Gamer forced + rumble | `16183090` | `df9c32e60d9a9fc5b621de4210ea1c9b9d0dc2c817a106feb03f2d054335c5e8` |
 | Stock + rumble only (SlowROM) | `8A8540B2` | `54588adf6ddcba2d160ca705348cca999087d8e2fa3307a640ae3948667de335` |
-| FastROM + rumble + DX extras | `61ECE3CC` | `5930264d8440c04111690948702605824fde7a646a31cca2c161a988911e9643` |
-| FastROM + Gamer forced + rumble + DX extras | `342E66D0` | `993ed1c8b21884683c92554255b4e01d3902f764ea4b04cf8192bddf3a9cdfc3` |
-| FastROM + DX extras (no rumble) | `BDF0E149` | `37c985dd4da26867258ead33c8ce21afe72b1a829e40cb18d3a1d9cc84cc24f6` |
+| FastROM + rumble + DX extras | `EFB2C7D9` | `1da2f23c834e9b14774def502200b8fc67d10855d173715d2745dbd9c06ed335` |
+| FastROM + Gamer forced + rumble + DX extras | `485329AF` | `87a1ecc54e970088151d5e53cd365be5382262676f9f8d79db63b474bb6c50ac` |
+| FastROM + DX extras (no rumble) | `876D3F46` | `9a07956f60edc9c033acce9eb134de4e1d1e70033453665235cbe5181efd17cd` |
 | FastROM + DX options layer only (no perf pass) | `4B7A1792` | `8e80ed284f51a0cd2fad025b33380dd3c8050d16d2a96fbde8ff9c9fd910310c` |
 
 ## Rumble
@@ -317,6 +320,20 @@ dropped and, as Trinea DX does, the pad is left idle: zero writes to `$4201` and
 none to `$4016` from the rumble code). The flag is inverted (`$7EF816` = 0 is
 ON) so a fresh power-on or soft reset is always ON.
 
+## Mickey tweaks (`asm/mickey.asm`)
+
+Included in every DX extras ("opt") build.
+
+- **Recovery:** `$04:DF5E` loads the post-hit timer from `$01:F982 + pilot * 16 + HP * 2`.
+  Mickey's 3 HP entry `$01:F998` changes from 240 to 183. With the 57-frame lead-in that is
+  240 frames = 4.00 s (stock: 297 frames, about 4.94 s). Shin stays 297 frames and Greg 177 frames.
+- **Reload barrels:** the item spawn `$02:825A` (`SEP #$30 / LDY $BA`) jumps to `$8B:FFC4`
+  (bank-0B tail after the convoy-skip code). When the pilot `$D2` is Mickey (1), the script bank
+  `$C1` is `$04`, the item `$B8` is money (7) and the script pointer `$BF` is `$88FC`, `$8E98` or
+  `$945A` (the hidden money drops of stage 02 Cavern `$04:88F4`, stage 04 Stealth Bomber `$04:8E90`
+  and stage 05 Forest `$04:9452`), the item becomes a reload barrel (3). The hook then runs the
+  displaced `SEP #$30 / LDY $BA` and returns with `RTL`. Stage scripts are not moved.
+
 ## Building from source
 
 You need [Asar](https://github.com/RPGHacker/asar) 1.91 on your `PATH` (or set
@@ -376,6 +393,9 @@ Headless Mesen2 under a private Xvfb (no GUI on the host display):
     leaves the stock economy alone when switched OFF in OPTION MODE; holding
     Select on the world map destroys only selectable convoys, awards $20,000,
     respawns the truck, and does not repeat until Select is released.
+  - `test/mickey.lua`: ROM checks of the Mickey timer and hook; 3 HP post-hit recovery of 297 frames (Shin),
+    240 frames (Mickey, 4.00 s) and 177 frames (Greg); on the Cavern, Stealth Bomber and Forest stages the
+    hidden money drop (item 7) becomes a reload barrel (item 3) for Mickey and stays money for Shin and Greg.
   - `tools/equiv.sh`: WRAM equivalence against the `build/ref/` FastROM+rumble
     references with the DX default controls (see Performance pass).
 

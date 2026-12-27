@@ -29,6 +29,13 @@ job R/rumble-death $R test/rumble.lua UNS_SCENARIO=death
 job R/perf $R test/perf.lua
 job G/boot-gamer $G test/boot_gamer.lua
 job N/options-menu build/un-squadron-fastrom-opt.sfc test/options.lua UNS_CASE=menu UNS_NORUMBLE=1 UNS_RAM=AllOnes
+# Mickey v5 (asm/mickey.asm): 3 HP recovery per pilot, and the three hidden money drops per pilot (one stage per run, from power-on)
+for p in 0 1 2; do
+  job R/mickey-recover-$p $R test/mickey.lua UNS_CASE=recover UNS_PILOT=$p
+  for n in 1 3 4; do job R/mickey-drop-$n-$p $R test/mickey.lua UNS_CASE=drop UNS_NODE=$n UNS_PILOT=$p; done
+done
+job G/mickey-recover-1 $G test/mickey.lua UNS_CASE=recover UNS_PILOT=1
+job G/mickey-drop-1-1 $G test/mickey.lua UNS_CASE=drop UNS_NODE=1 UNS_PILOT=1
 wait
 rc=0
 for d in $(find "$OUT" -mindepth 2 -maxdepth 2 -type d | sort); do

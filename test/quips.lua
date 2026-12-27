@@ -7,8 +7,12 @@
 --   greg1..greg5, gregC
 --   bcd10                   Shin, $AE = $10 (BCD, ten or more clears) -> tier 5
 --   stock                   no poke; after the quote, continue to the shop and check stock text still prints
+--   naturalflawless         skip player hits so the stage is cleared with $7EF825 = 0 -> Shin Flawless
+--   naturaldanger           survive down to 1 HP, then heal; Danger stays set -> Shin Danger
+--   shinflawless, shindanger, mickeyflawlesst, mickeyflawlesso, mickeydanger, gregflawless, gregdanger
+-- Story-tier cases set the hit-taken bit so a GOD clear (which still takes hits) is scored as a Normal clear.
 -- Also checks stock message bytes 0-79 and 91-100 are unchanged, and the ROM hooks.
-GOD = true
+GOD = (os.getenv("UNS_CASE") or "natural") ~= "naturaldanger"
 dofile(os.getenv("UNS_DIR").."/glib.lua") dofile(os.getenv("UNS_DIR").."/scene.lua")
 local CASE = os.getenv("UNS_CASE") or "natural"
 local R = emu.memType.snesMemory
@@ -37,6 +41,15 @@ local WANT = {
   gregC = {2, 0x04, 0x09, 0, "Supply trucks pay the bills.//Business is business."},
   bcd10 = {0, 0x10, 0x00, 0, "Project 4 is all that's left.//Survive. Then get out."},
   stock = {0, 0x01, 0x00, 0, "Kanzaki sold me out.//I fly until I can buy out."},
+  naturalflawless = {0, 0x01, 0x00, 0, "Not a scratch on me.//Ryoko would want that."},
+  naturaldanger = {0, 0x01, 0x00, 0, "One hit from the end.//Still breathing. Barely."},
+  shinflawless = {0, 0x01, 0x00, 0, "Not a scratch on me.//Ryoko would want that."},
+  shindanger = {0, 0x03, 0x00, 0, "One hit from the end.//Still breathing. Barely."},
+  mickeyflawlesst = {1, 0x04, 0x00, 2, "Not a scratch on the Tomcat!//That's how a Tomcat flies!"},
+  mickeyflawlesso = {1, 0x04, 0x00, 1, "Untouched! That's flying!//Nobody laid a finger on me!"},
+  mickeydanger = {1, 0x02, 0x00, 0, "Ha! Still alive!//One hit from going down!"},
+  gregflawless = {2, 0x06, 0x00, 0, "No damage. Full pay.//Clean job. That's profit."},
+  gregdanger = {2, 0x08, 0x00, 0, "Too close for comfort.//Still alive, still owed."},
 }
 local spec = WANT[CASE]
 check("known case " .. CASE, spec ~= nil)
@@ -64,12 +77,24 @@ local function crc_range(a, b)
 end
 
 local hits, seenAE, seenAF, seenD2, seenD3 = 0, nil, nil, nil, nil
-local poke = CASE ~= "natural" and CASE ~= "stock"
+local poke = CASE ~= "natural" and CASE ~= "stock" and CASE ~= "naturalflawless" and CASE ~= "naturaldanger"
 -- Exec callbacks run after the instruction, so poke on the preceding DEC $30 ($04:D787)
 -- on the frame that falls through to the selector ($30 becomes 0).
+local PERF = {
+  shinflawless = 0, mickeyflawlesst = 0, mickeyflawlesso = 0, gregflawless = 0,
+  shindanger = 3, mickeydanger = 3, gregdanger = 3,
+}
 hookBoth(0x04, 0xD787, function()
-  if poke and hits == 0 then
-    wr(0xAE, spec[2]); wr(0xAF, spec[3])
+  if hits == 0 then
+    if poke then
+      wr(0xAE, spec[2]); wr(0xAF, spec[3])
+    end
+    if PERF[CASE] ~= nil then
+      wr(0xF825, PERF[CASE])
+    elseif poke then
+      -- story-tier case: mark a hit so the clear is Normal, not Flawless
+      wr(0xF825, 0x01)
+    end
   end
 end)
 hookBoth(0x04, 0xD78B, function()
@@ -84,6 +109,12 @@ local collecting = false
 emu.addMemoryCallback(function(addr, v)
   if collecting then got[#got + 1] = v end
 end, emu.callbackType.read, 0x0EB835, 0x0EBD7F, emu.cpuType.snes, R)
+emu.addMemoryCallback(function(addr, v)
+  if collecting then got[#got + 1] = v end
+end, emu.callbackType.read, 0x05DCBD, 0x05DE54, emu.cpuType.snes, R)
+emu.addMemoryCallback(function(addr, v)
+  if collecting then got[#got + 1] = v end
+end, emu.callbackType.read, 0x85DCBD, 0x85DE54, emu.cpuType.snes, R)
 hookBoth(0x04, 0xD78B, function() collecting = true end)
 
 local function decode(bytes)
@@ -124,6 +155,25 @@ local function bot(t)
   if px < tx - 6 then held.right = true elseif px > tx + 6 then held.left = true end
 end
 
+
+-- natural flawless: return from the player-hit handler before HP is reduced or the tracker is set
+if CASE == "naturalflawless" then
+  local function skipHit()
+    local st = emu.getState()
+    st["cpu.pc"] = 0xE1B5
+    emu.setState(st)
+  end
+  hookBoth(0x04, 0xE1B6, skipHit)
+end
+-- natural danger: do not die while in DANGER, so HP can fall to 1 through the real hit path
+if CASE == "naturaldanger" then
+  hookBoth(0x04, 0xE1BE, function()
+    if rd(0x1030) == 2 then wr(0x1030, 0) end
+  end)
+end
+local hitN = 0
+hookBoth(0x04, 0xE1D5, function() hitN = hitN + 1 end)
+
 local msgs = {}
 hookBoth(0x00, 0xBD85, function()
   local s = emu.getState()
@@ -141,7 +191,17 @@ run(function()
   bootToNode(0)
   if poke then wr(0xD2, spec[1]); wr(0xD3, spec[4]) end
   local t = 0
+  local healed = false
   while hits == 0 and t < 24000 do
+    if CASE == "naturaldanger" then
+      if (not healed) and rd(0x1008) == 1 and (rd(0xF825) & 2) ~= 0 then
+        wr(0x1008, 6)
+        healed = true
+        log(string.format("HEAL perf=%02x", rd(0xF825)))
+      elseif healed and rd(0xA8) == 0x88 and rd(0x1008) < 3 then
+        wr(0x1008, 6)
+      end
+    end
     if rd(0xA8) == 0x88 then bot(t) else held = {} if t % 16 < 2 then held.b = true end end
     step(); t = t + 1
   end
@@ -158,6 +218,14 @@ run(function()
   shot(CASE)
   local text = decode(got)
   log("TEXT " .. text)
+  log(string.format("PERF %02x hits=%d", rd(0xF825), hitN))
+  if CASE == "natural" then
+    check("natural damaged clear took hits", (rd(0xF825) & 1) ~= 0 and (rd(0xF825) & 2) == 0, string.format("%02x", rd(0xF825)))
+  elseif CASE == "naturalflawless" then
+    check("natural flawless took no hits", hitN == 0 and rd(0xF825) == 0, string.format("hits=%d perf=%02x", hitN, rd(0xF825)))
+  elseif CASE == "naturaldanger" then
+    check("natural danger recorded 1 HP and was healed", healed and (rd(0xF825) & 3) == 3, string.format("healed=%s perf=%02x", tostring(healed), rd(0xF825)))
+  end
   log("BYTES " .. #got)
   check(CASE .. " text", text == spec[5], text)
   if CASE == "natural" then

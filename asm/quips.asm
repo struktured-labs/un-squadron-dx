@@ -23,6 +23,7 @@
 lorom
 
 !QFLAG = $7EF823
+!QPERF = $7EF825            ; bit 0 = hit taken this stage, bit 1 = HP reached 1 this stage
 
 ;; ---- quote selector hook: $04:D78B LDY $00AF / LDA $F78E,Y (AC AF 00 B9 8E F7)
 assert read1($04D78B) == $AC && read1($04D78C) == $AF && read1($04D78D) == $00, "quips: unexpected bytes at $04:D78B"
@@ -68,6 +69,30 @@ endmacro
 %rdhook($80BF77)
 %rdhook($80BF86)
 
+
+;; ---- stage start: $04:DF14 STA $08 / LDA #$0A (player HP = 8). Clears the fight tracker.
+assert read1($04DF14) == $85 && read1($04DF15) == $08 && read1($04DF16) == $A9 && read1($04DF17) == $0A, "quips: unexpected bytes at $04:DF14"
+org $84DF14
+    jsl quip_stage
+
+;; ---- player hit, after HP is stored at $04:E1D2.
+;; Rumble builds already replace $04:E1D5 (LDA #$04 / STA $1030) with JSL h_hit / NOP.
+;; Non-rumble opt builds leave those bytes stock. quips.asm is assembled after rumble.asm,
+;; so pick the chain from the bytes that are there.
+if read1($04E1D5) == $22
+    assert read1($04E1D6) == $59 && read1($04E1D7) == $FD && read1($04E1D8) == $89 && read1($04E1D9) == $EA, "quips: unexpected rumble hook at $04:E1D5"
+    org $84E1D5
+        jsl quip_hit_rumble
+        nop
+elseif read1($04E1D5) == $A9
+    assert read1($04E1D6) == $04 && read1($04E1D7) == $8D && read1($04E1D8) == $30 && read1($04E1D9) == $10, "quips: unexpected bytes at $04:E1D5"
+    org $84E1D5
+        jsl quip_hit
+        nop
+else
+    assert 0, "quips: $04:E1D5 is neither stock nor the rumble hook"
+endif
+
 ;; ---- cold boot: $00:8A5D is JSL lr_cold ($84:FCD0) from asm/lrsel.asm
 assert read1($008A5D) == $22 && read1($008A5E) == $D0 && read1($008A5F) == $FC && read1($008A60) == $84, "quips: $00:8A5D is not JSL lr_cold"
 org $808A5D
@@ -82,8 +107,50 @@ quip_cold:
     sep #$20
     lda #$00
     sta.l !QFLAG
+    sta.l !QPERF
     plp
     jml $84FCD0             ; lr_cold, which returns with RTL
+
+;; stage start. DP = player object. Displaced: STA $08 / LDA #$0A. Leaves A = $0A.
+quip_stage:
+    sta $08
+    php
+    sep #$20
+    lda #$00
+    sta.l !QPERF
+    plp
+    lda #$0A
+    rtl
+
+;; record a hit. HP has already been stored to $1008.
+quip_hit:
+    jsr quip_record
+    lda #$04                ; displaced
+    sta $1030               ; displaced
+    rtl
+
+;; rumble build: record, then the rumble hit handler, which does the displaced instructions.
+quip_hit_rumble:
+    jsr quip_record
+    jml $89FD59             ; h_hit
+
+quip_record:
+    php
+    sep #$20
+    pha
+    lda.l !QPERF
+    ora #$01                ; hit taken
+    sta.l !QPERF
+    lda $1008
+    cmp #$01
+    bne .done
+    lda.l !QPERF
+    ora #$02                ; reached 1 HP
+    sta.l !QPERF
+.done:
+    pla
+    plp
+    rts
 
 ;; printer entry. A = message offset (8-bit). Displaced: STA $0E94 / STZ $0EA3.
 quip_enter:
@@ -131,7 +198,13 @@ quip_read:
     sep #$20
     lda.l !QFLAG
     beq .stock
+    cmp #$14                ; scripts 20-26 are the performance lines in bank $05
+    bcs .perf
     lda.l $0E0000,x
+    plp
+    rtl
+.perf:
+    lda.l $050000,x
     plp
     rtl
 .stock:
@@ -146,6 +219,47 @@ quip_select:
     sep #$30
     phx
     phy
+    lda.l !QPERF
+    lsr a
+    bcc .perf_flawless      ; bit 0 clear: no hits -> Flawless
+    lsr a
+    bcs .perf_danger        ; bit 1 set: reached 1 HP -> Danger
+    bra .story
+.perf_flawless:
+    lda $00D2
+    cmp #$01
+    beq .fl_mickey
+    cmp #$02
+    beq .fl_greg
+    lda #$13                ; script 20 Shin Flawless
+    brl .pick
+.fl_greg:
+    lda #$18                ; script 25 Greg Flawless
+    brl .pick
+.fl_mickey:
+    lda $00D3
+    cmp #$02
+    beq .fl_tomcat
+    lda #$16                ; script 23 Mickey Flawless, other plane
+    brl .pick
+.fl_tomcat:
+    lda #$15                ; script 22 Mickey Flawless, Tomcat
+    brl .pick
+.perf_danger:
+    lda $00D2
+    cmp #$01
+    beq .dg_mickey
+    cmp #$02
+    beq .dg_greg
+    lda #$14                ; script 21 Shin Danger
+    brl .pick
+.dg_mickey:
+    lda #$17                ; script 24 Mickey Danger
+    brl .pick
+.dg_greg:
+    lda #$19                ; script 26 Greg Danger
+    brl .pick
+.story:
     lda $00AF
     cmp #$09
     beq .convoy
@@ -238,6 +352,7 @@ quip_ptrs:
     dw q00, q01, q02, q03, q04, q05
     dw q06, q07, q08, q09, q10, q11, q12
     dw q13, q14, q15, q16, q17, q18
+    dw p0, p1, p2, p3, p4, p5, p6
 
 macro q2(l1, l2)
     db $00, $C1, $72, $1E, $04, $03, $24, $05, $01
@@ -271,4 +386,17 @@ q17: %q2("Project 4 burns to ash.", "Then we collect. Maybe.")
 q18: %q2("Supply trucks pay the bills.", "Business is business.")
 quip_end:
     assert quip_end <= $8EBD80, "quips: bank 0E block overflow"
-print "quips: $8E:B835-", hex(quip_end)
+
+;; ---- performance scripts: bank $05 $ED84-, after the selector code
+org $85DCBD
+    assert read4($05ED84) == $00000000 && read4($05EF80) == $00000000, "quips: bank 05 $DCBD is not free"
+p0: %q2("Not a scratch on me.", "Ryoko would want that.")
+p1: %q2("One hit from the end.", "Still breathing. Barely.")
+p2: %q2("Not a scratch on the Tomcat!", "That's how a Tomcat flies!")
+p3: %q2("Untouched! That's flying!", "Nobody laid a finger on me!")
+p4: %q2("Ha! Still alive!", "One hit from going down!")
+p5: %q2("No damage. Full pay.", "Clean job. That's profit.")
+p6: %q2("Too close for comfort.", "Still alive, still owed.")
+perf_end:
+    assert perf_end <= $85E000, "quips: performance scripts overflow bank 05"
+print "quips: story $8E:B835-", hex(quip_end), " perf $85:DCBD-", hex(perf_end)

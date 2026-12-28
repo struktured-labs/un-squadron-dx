@@ -55,6 +55,12 @@ job R/mccoy-prompt-vip  $R test/mccoy.lua UNS_EXIT=vip UNS_PROMPT_BUYS=6
 job G/mccoy-danger      $G test/mccoy.lua UNS_EXIT=danger
 job G/mccoy-mtomcat     $G test/mccoy.lua UNS_EXIT=mtomcat
 job N/mccoy-danger      build/un-squadron-fastrom-opt.sfc test/mccoy.lua UNS_EXIT=danger
+# Commander Saki post-mission debriefing (asm/debrief.asm): letter grades S-D, pilot/plane/stage & McCoy shop modifiers
+for c in natural grade_s_tomcat_heavy grade_a_shin_std grade_b_greg_sell grade_c_convoy_lean grade_d_mickey_danger; do
+  job R/debrief-$c $R test/debrief.lua UNS_CASE=$c
+  job G/debrief-$c $G test/debrief.lua UNS_CASE=$c
+done
+job N/debrief-grade_s_tomcat_heavy build/un-squadron-fastrom-opt.sfc test/debrief.lua UNS_CASE=grade_s_tomcat_heavy UNS_NORUMBLE=1
 wait
 rc=0
 for d in $(find "$OUT" -mindepth 2 -maxdepth 2 -type d | sort); do

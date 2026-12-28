@@ -73,9 +73,9 @@ then ours.
 | FastROM + rumble | `7CED6519` | `d44887700243b9e4f18976a72fd88aa5dda2a23dbba301f83d3a2bc5a795bf42` |
 | FastROM + Gamer forced + rumble | `16183090` | `df9c32e60d9a9fc5b621de4210ea1c9b9d0dc2c817a106feb03f2d054335c5e8` |
 | Stock + rumble only (SlowROM) | `8A8540B2` | `54588adf6ddcba2d160ca705348cca999087d8e2fa3307a640ae3948667de335` |
-| FastROM + rumble + DX extras | `10F98EAC` | `e32a771dfdf5ee454492c874ee5177362cdc3eb6310e89ea908c0754d400ffb7` |
-| FastROM + Gamer forced + rumble + DX extras | `B71860DA` | `a1375e4a9a789022a2d10196aef56ab02dccbca8194398e9c7f4aadc1d53a919` |
-| FastROM + DX extras (no rumble) | `9C51E236` | `43fe3289e3d4f678f3129600befdb363a6a625fa9a36bcce40587a5f8ffce8fe` |
+| FastROM + rumble + DX extras | `27EB6688` | `50b3ce2bed658501f7e73db75b92bbe65fd4a6deb1c186e3811f70fa2815b6be` |
+| FastROM + Gamer forced + rumble + DX extras | `800A88FE` | `ca0ba2def79044f09fdf314422db9c48a200456f5dd4cc8ad06c5c53c157a34b` |
+| FastROM + DX extras (no rumble) | `B580D0B2` | `1bfbd0627e166221ac063574f3a580f2fa5fba1069c30c2ef19d0bd995cb99d3` |
 | FastROM + DX options layer only (no perf pass) | `4B7A1792` | `8e80ed284f51a0cd2fad025b33380dd3c8050d16d2a96fbde8ff9c9fd910310c` |
 
 ## Rumble

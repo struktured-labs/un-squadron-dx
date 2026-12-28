@@ -146,7 +146,7 @@ run(function()
     for f = 1, 30 do
       held = {} held.y = (f % 8) < 5 if (i % 4) < 2 then held.up = true else held.down = true end
       if i % 6 == 0 and f <= 3 then held.b = true end
-      if i % 40 == 20 and f <= 3 then held.x = true end
+      if i % 40 == 20 and f <= 3 then held.r = true end
       if GOD then emu.write(0x1008, 0x08, W) end
       step()
       if rr(5) ~= lastCnt then lastCnt = rr(5) step(2) evshot(EVN[rr(6)] or "?") end

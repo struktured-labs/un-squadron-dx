@@ -12,3 +12,5 @@ tools/bin/
 *.tmp
 __pycache__/
 .DS_Store
+tmp/
+setenv.sh

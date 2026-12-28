@@ -7,9 +7,11 @@ OUT=${1:-tmp/alltests}
 R=build/un-squadron-fastrom-rumble-opt.sfc
 G=build/un-squadron-fastrom-gamer-rumble-opt.sfc
 rm -rf "$OUT"
+MAX_JOBS=${UNS_JOBS:-12}
 job() { # tag rom script [ENV=VAL ...]
   local tag=$1 rom=$2 script=$3; shift 3
-  ( env "$@" UNS_RAM=${UNS_RAM:-AllZeros} tools/run_mesen.sh "$rom" "$script" "$OUT/$tag" 1800 >/dev/null 2>&1 ) &
+  while [ "$(jobs -rp | wc -l)" -ge "$MAX_JOBS" ]; do wait -n 2>/dev/null || sleep 0.2; done
+  ( nice -n 19 env "$@" UNS_RAM=${UNS_RAM:-AllZeros} tools/run_mesen.sh "$rom" "$script" "$OUT/$tag" 1800 >/dev/null 2>&1 ) &
 }
 for rt in R G; do
   rom=${!rt}
@@ -44,6 +46,15 @@ done
 job N/quips-naturalflawless build/un-squadron-fastrom-opt.sfc test/quips.lua UNS_CASE=naturalflawless UNS_NORUMBLE=1
 job N/quips-naturaldanger build/un-squadron-fastrom-opt.sfc test/quips.lua UNS_CASE=naturaldanger UNS_NORUMBLE=1
 job N/quips-mickeyflawlesst build/un-squadron-fastrom-opt.sfc test/quips.lua UNS_CASE=mickeyflawlesst UNS_NORUMBLE=1
+# State-based McCoy shop dialogue (asm/mccoy.asm): warmth tiers, buy-thanks variety, buy-then-return pissy lines, and all exit states
+for c in danger flawless convoy late mtomcat otomcat stingy vip shin mickey greg; do
+  job R/mccoy-$c $R test/mccoy.lua UNS_EXIT=$c
+done
+job R/mccoy-prompt-warm $R test/mccoy.lua UNS_EXIT=shin UNS_PROMPT_BUYS=3
+job R/mccoy-prompt-vip  $R test/mccoy.lua UNS_EXIT=vip UNS_PROMPT_BUYS=6
+job G/mccoy-danger      $G test/mccoy.lua UNS_EXIT=danger
+job G/mccoy-mtomcat     $G test/mccoy.lua UNS_EXIT=mtomcat
+job N/mccoy-danger      build/un-squadron-fastrom-opt.sfc test/mccoy.lua UNS_EXIT=danger
 wait
 rc=0
 for d in $(find "$OUT" -mindepth 2 -maxdepth 2 -type d | sort); do

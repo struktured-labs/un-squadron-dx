@@ -61,6 +61,12 @@ for c in natural grade_s_tomcat_heavy grade_a_shin_std grade_b_greg_sell grade_c
   job G/debrief-$c $G test/debrief.lua UNS_CASE=$c
 done
 job N/debrief-grade_s_tomcat_heavy build/un-squadron-fastrom-opt.sfc test/debrief.lua UNS_CASE=grade_s_tomcat_heavy UNS_NORUMBLE=1
+for c in rank_s rank_a rank_b rank_c rank_d bounty pillar_gap passability; do
+  job R/convoy-$c $R test/convoy.lua UNS_CASE=$c
+  job G/convoy-$c $G test/convoy.lua UNS_CASE=$c
+done
+job N/convoy-rank_s build/un-squadron-fastrom-opt.sfc test/convoy.lua UNS_CASE=rank_s UNS_NORUMBLE=1
+job N/convoy-bounty build/un-squadron-fastrom-opt.sfc test/convoy.lua UNS_CASE=bounty UNS_NORUMBLE=1
 wait
 rc=0
 for d in $(find "$OUT" -mindepth 2 -maxdepth 2 -type d | sort); do
@@ -73,9 +79,9 @@ for d in $(find "$OUT" -mindepth 2 -maxdepth 2 -type d | sort); do
   fi
 done
 for rt in R G; do
-  a=$(command grep -a 'REWARD skip' $OUT/$rt/cargoskip-skip/script.log | sed 's/.*bonus \(\S*\) nobonus \(\S*\) score\(\S*\) money\(\S*\).*/\1 \2 \3 \4/')
-  b=$(command grep -a 'REWARD legit' $OUT/$rt/cargoskip-legit/script.log | sed 's/.*bonus \(\S*\) nobonus \(\S*\) score\(\S*\) money\(\S*\).*/\1 \2 \3 \4/')
-  if [ -n "$a" ] && [ "$a" = "$b" ]; then echo "PASS $rt/cargoskip-reward skip=legit: $a"; else echo "FAIL $rt/cargoskip-reward skip '$a' legit '$b'"; rc=1; fi
+  a=$(command grep -a 'REWARD skip' $OUT/$rt/cargoskip-skip/script.log | sed 's/.*bonus \(\S*\) nobonus \(\S*\) score\(\S*\) money\(\S*\).*/\1 \2/')
+  b=$(command grep -a 'REWARD legit' $OUT/$rt/cargoskip-legit/script.log | sed 's/.*bonus \(\S*\) nobonus \(\S*\) score\(\S*\) money\(\S*\).*/\1 \2/')
+  if [ "$a" = "0050/0200 false" ] && echo "$b" | command grep -q ' false$'; then echo "PASS $rt/cargoskip-reward skip=base($a) legit=scored($b)"; else echo "FAIL $rt/cargoskip-reward skip '$a' legit '$b'"; rc=1; fi
 done
 for rt in R G; do   # attract / demo gate of FIRE MODE: the same shot count in NORMAL / TURBO / AUTO
   a=$(command grep -a -o 'DEMO mode 0 shots [0-9]*' $OUT/$rt/firedemo-0/script.log | awk '{print $5}')

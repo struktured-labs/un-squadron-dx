@@ -68,6 +68,10 @@ lorom
 !CV_BESC     = $7EF9F3      ; 16-bit BCD escort-kill bonus ($0000 or $0030)
 !CV_SAKI_ST  = $7EF9F5      ; pre-mission Saki callout state: 0=pending, 1=shown, 2=cleared
 
+;; CONVOY option (OPTION MODE row, stored with the other DX options by asm/mapcash.asm)
+!CVOPT       = $7EF837      ; 0 = SKIP, 1 = STANDARD, 2 = ENHANCED
+!CVOPT_SIG   = $7EF838      ; $D3 when the value is valid
+
 ;; Capture existing hook targets BEFORE overwriting
 !PREV_COLD = read3($008A5E)
 !PREV_HIT  = read3($04E1D6)
@@ -214,12 +218,44 @@ cv_cold:
     plp
     rtl
 
+;; ---- CONVOY option helpers ----
+;; cv_opt_get: A = 0 SKIP / 1 STANDARD / 2 ENHANCED. Invalid signature or value -> ENHANCED. m8, preserves X/Y.
+cv_opt_get:
+    lda.l !CVOPT_SIG
+    cmp #$D3
+    bne .enh
+    lda.l !CVOPT
+    cmp #$03
+    bcc .ok
+.enh:
+    lda #$02
+.ok:
+    rts
+
+;; cv_do_skip: JSL. Runs the Hold-SELECT skip action (cs_skip_body, asm/cargoskip.asm) with D = 0, because
+;; $80:81BD writes the new task through D. Used by the CONVOY = SKIP option.
+cv_do_skip:
+    assert read1($0BFF5B) == $C2 && read1($0BFF5C) == $10 && read1($0BFF5D) == $A2 && read1($0BFF5E) == $C0, "convoy: cs_skip_body is not at $8B:FF5B"
+    phd
+    php
+    rep #$20
+    lda #$0000
+    tcd
+    sep #$20
+    jsl $8BFF5B             ; cs_skip_body (asm/cargoskip.asm), shared with the Hold-SELECT skip
+    plp
+    pld
+    rtl
+
 ;; ---- BG1 Screen Map read hook ($83:F3F1 & $83:F48A) ----
 ;; Entry: M=8, X=8, Y = screen map index (0..63). Returns A = screen_id << 3.
 cv_bgmap_read:
     lda.l $7E00AF
     cmp #$09
     bne .stock
+    jsr cv_opt_get
+    cmp #$02
+    bne .stock              ; SKIP / STANDARD: stock screen map
     phx
     tyx
     lda.l !CV_BGMAP,x
@@ -261,6 +297,11 @@ cv_stage_init:
     cmp #$09
     beq +
     jmp .exit
++
+    jsr cv_opt_get
+    cmp #$02
+    beq +
+    jmp .exit               ; SKIP / STANDARD: leave the stock stage load untouched
 +
 
     phb : php
@@ -762,6 +803,9 @@ cv_hit:
     lda.l $7E00AF
     cmp #$09
     bne .done
+    jsr cv_opt_get
+    cmp #$02
+    bne .done
     lda.l !CV_HITS
     cmp #$FF
     beq .done
@@ -784,6 +828,9 @@ endif
     lda.l $7E00AF
     cmp #$09
     bne .done
+    jsr cv_opt_get
+    cmp #$02
+    bne .done
     lda.l !CV_SP
     cmp #$FF
     beq .win
@@ -801,6 +848,25 @@ endif
 
 ;; ---- EX per-frame tick ($84:C652): Night Raid, Fleeing Convoy, bounty scheduler + gold palette ----
 cv_ex_tick:
+    jsr cv_opt_get
+    cmp #$02
+    beq .enhanced
+    cmp #$00
+    bne .stock_tick
+    ;; SKIP: end the mission at once through the Hold-SELECT skip action (base $20,000 + 5,000 pts, no rank)
+    lda.l $7E00A7           ; never in attract / demo
+    bne .stock_tick
+    lda.l $7E00AB
+    ora.l $7E00AA
+    bne .stock_tick
+    jsl cv_do_skip
+.stock_tick:                ; displaced: rep #$20 / sec / sed / lda $31 (flags and M as the stock code leaves them)
+    rep #$20
+    sec
+    sed
+    lda $31
+    rtl
+.enhanced:
     php : phb : phx : phy
     phk : plb               ; DB = $A0
 
@@ -1204,6 +1270,9 @@ cv_money_q:
     lda.l $7E00AF
     cmp #$09
     bne .mq_orig
+    jsr cv_opt_get
+    cmp #$02
+    bne .mq_orig
     lda.l $7E00AB
     bne .mq_orig
 
@@ -1263,6 +1332,11 @@ cv_results:
     cmp #$09
     beq +
     jmp .ret
++
+    jsr cv_opt_get
+    cmp #$02
+    beq +
+    jmp .ret                ; SKIP / STANDARD: stock results, stock pay, no rank
 +
     lda $B2
     beq +
@@ -1547,6 +1621,12 @@ cv_draw_rank:
 ;; ---- Legit cargo-kill decrement ($84:C793) ----
 cv_cargo_dec:
     sep #$20
+    jsr cv_opt_get
+    cmp #$02
+    beq .enh
+    dec $14F0               ; SKIP / STANDARD: the stock decrement only
+    rtl
+.enh:
     pha
     lda.l !CV_TRK_KILL
     inc a

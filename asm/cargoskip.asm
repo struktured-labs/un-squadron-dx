@@ -102,6 +102,8 @@ cs_hold:                    ; m8 x8, D = 0
     lda #$00
     sta.l !CS_CNT
     jsl cs_ui_clear
+    ; falls into the shared skip action (also used by the CONVOY = SKIP option)
+cs_skip_body:               ; entered by JSL from cv_do_skip (asm/convoy.asm, by address); ends the mission exactly as the last cargo kill does
     rep #$10
     ldx.w #$0FC0            ; every live cargo object -> explosion (= $84:C784 without DEC $14F0)
 .obj:
@@ -284,3 +286,4 @@ cs_s_blank:
 cs_ui_end:
     assert cs_ui_end <= $890000, "cargoskip indicator overflows bank 08"
 print "cargoskip: $80:FE70-", hex(cs_pause_end), " $8B:FF00-", hex(cs_hold_end), " $88:FEE0-", hex(cs_ui_end), " hold ", dec(!CARGO_HOLD_FRAMES), " frames"
+print "cargoskip skip body: ", hex(cs_skip_body)

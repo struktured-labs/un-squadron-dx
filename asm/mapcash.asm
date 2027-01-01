@@ -13,6 +13,17 @@
 !MC_SLOT  = $7EF821
 !MC_SND   = $7EF822         ; explosion sound pending until the map is rebuilt
 !MC_HOLD  = 60
+;; CONVOY style option (read by asm/convoy.asm): 0 = SKIP, 1 = STANDARD, 2 = ENHANCED (default).
+;; Valid only while the signature byte is !CVOPT_SIGV and the value is < 3; anything else reads as ENHANCED.
+!CVOPT     = $7EF837
+!CVOPT_SIG = $7EF838
+!CVOPT_SIGV = $D3
+!CVOPTROW  = !CASHROW+1
+if defined("RUMBLE_ROW")
+    !CVOPTVRAM = $4F20      ; row 25, under INF CASH (row 24)
+else
+    !CVOPTVRAM = $4F00      ; row 24, under INF CASH (row 23)
+endif
 if defined("RUMBLE_ROW")
     !CASHROW = 2
     !CASHVRAM = $4F00       ; row 24, under RUMBLE (row 23)
@@ -75,6 +86,13 @@ mc_cold:
     sta.l !MC_CNT
     sta.l !MC_SLOT
     sta.l !MC_SND
+    ; $7EF837/$7EF838: tail of the McCoy reserved block $7EF830-$7EF83F, unused by McCoy ($7EF830-$7EF836);
+    ; mc_cold runs after mccoy_cold (which zeroes $7EF830-$7EF83F), and mccoy_newgame only clears $7EF830-$7EF836.
+    ; NOT $7EF824 (quips tier, !QFLAG+1) or $7EF82E.
+    lda #!CVOPT_SIGV
+    sta.l !CVOPT_SIG
+    lda #$02
+    sta.l !CVOPT            ; CONVOY default ENHANCED
     plp
     rtl
 
@@ -253,11 +271,15 @@ mc_toggle:                  ; A = 1 right / 2 left
     php
     sep #$20
     lda.l !OROW
+    cmp #!CVOPTROW
+    beq .convoy
     cmp #!CASHROW
     beq .cash
     plp
     pla
     jml opt_toggle
+.convoy:                    ; leave A (1 right / 2 left) and P pushed: cvopt_toggle reads A at 2,s and pops both
+    jml cvopt_toggle        ; bank $0A (bank 04 is full)
 .cash:
     lda.l !CASH_OFF
     eor #$01
@@ -269,8 +291,11 @@ mc_toggle:                  ; A = 1 right / 2 left
     jml opt_hl
 
 mc_draw:                    ; replaces the start of opt_draw (JSR in bank $8D): A = attribute, X = row
-    cpx #!CASHROW
-    beq .cash
+    cpx #!CVOPTROW
+    bne +
+    jml cvopt_draw          ; bank $0A
++   cpx #!CASHROW
+    beq mc_draw_cash
     phb
     pha
     lda #$84                ; options text bank
@@ -279,16 +304,7 @@ mc_draw:                    ; replaces the start of opt_draw (JSR in bank $8D): 
     pla
     pha
     jml opt_draw_cont
-.cash:
-    sta.l !LR_T0
-    rep #$10
-    ldy.w #mc_vs_on
-    lda.l !CASH_OFF
-    and #$01
-    beq +
-    ldy.w #mc_vs_off
-+   jsr mc_put
-    ; return to the JSR caller in bank $8D
+mc_draw_ret:
     rep #$20
     pla
     sta.l !LR_T0
@@ -301,6 +317,18 @@ mc_draw:                    ; replaces the start of opt_draw (JSR in bank $8D): 
     sep #$30
     rtl
 
+mc_draw_cash:
+    sta.l !LR_T0
+    rep #$10
+    ldy.w #mc_vs_on
+    lda.l !CASH_OFF
+    and #$01
+    beq +
+    ldy.w #mc_vs_off
++   jsr mc_put
+    ; return to the JSR caller in bank $8D
+    bra mc_draw_ret
+
 mc_labels:
     %mc_call(lr_labelfar)
     php
@@ -309,6 +337,11 @@ mc_labels:
     sta.l !LR_T0
     rep #$10
     ldy.w #mc_lbl
+    jsr mc_put
+    lda #$20
+    sta.l !LR_T0
+    rep #$10
+    ldy.w #mc_cv_lbl
     jsr mc_put
     plp
     rtl
@@ -361,6 +394,83 @@ mc_vs_on:
     dw !CASHVRAM+19 : db 3 : db "ON "
 mc_vs_off:
     dw !CASHVRAM+19 : db 3 : db "OFF"
+mc_cv_lbl:
+    dw !CVOPTVRAM+8 : db 6 : db "CONVOY"
+mc_cv_str:
+    dw mc_cv_skip, mc_cv_std, mc_cv_enh
+mc_cv_skip:
+    dw !CVOPTVRAM+19 : db 8 : db "SKIP    "
+mc_cv_std:
+    dw !CVOPTVRAM+19 : db 8 : db "STANDARD"
+mc_cv_enh:
+    dw !CVOPTVRAM+19 : db 8 : db "ENHANCED"
+;; JSL wrapper so the bank-$0A CONVOY draw can use mc_put (strings are in this bank)
+mc_put_rtl:
+    jsr mc_put
+    rtl
+
 mc_end:
-    assert mc_end <= $84FF40, "mapcash code overlaps options text at $84:FF40"
+    assert mc_end <= $84FF95, "mapcash code overlaps options text at $84:FF95"
 print "mapcash: $80:FE80-", hex(mc_b0_end), " $84:FCD0-", hex(mc_end)
+
+;; ---- CONVOY option row code, $8A:FF80-$8A:FFE7 (bank $0A tail zero fill; $8A:FFE8-$8A:FFFF is stock data).
+;; Bank $04 (mapcash) has no room left for it.
+org $8AFF80
+    assert read4($0AFF80) == $00000000 && read4($0AFFA0) == $00000000 && read4($0AFFE0) == $00000000 && read1($0AFFE7) == $00, "convoy option: bank 0A tail is not free at $FF80"
+;; A = CONVOY value 0..2 (ENHANCED if the stored value is invalid). m8
+mc_cvopt_get:
+    lda.l !CVOPT_SIG
+    cmp #!CVOPT_SIGV
+    bne .enh
+    lda.l !CVOPT
+    cmp #$03
+    bcc .ok
+.enh:
+    lda #$02
+.ok:
+    rts
+
+
+;; entered by JML from mc_toggle with A and P pushed (A = 1 right / 2 left)
+cvopt_toggle:
+    lda 2,s
+    tay
+    jsr mc_cvopt_get
+    cpy #$02
+    beq .left
+    inc
+    cmp #$03
+    bcc .store
+    lda #$00
+    bra .store
+.left:
+    dec
+    bpl .store
+    lda #$02
+.store:
+    sta.l !CVOPT
+    ; $7EF837/$7EF838: tail of the McCoy reserved block $7EF830-$7EF83F, unused by McCoy ($7EF830-$7EF836);
+    ; mc_cold runs after mccoy_cold (which zeroes $7EF830-$7EF83F), and mccoy_newgame only clears $7EF830-$7EF836.
+    ; NOT $7EF824 (quips tier, !QFLAG+1) or $7EF82E.
+    lda #!CVOPT_SIGV
+    sta.l !CVOPT_SIG
+    plp
+    pla
+    jml opt_hl
+
+;; entered by JML from mc_draw: A = attribute, X = row. Returns like mc_draw (RTL to opt_draw's caller)
+cvopt_draw:
+    sta.l !LR_T0
+    jsr mc_cvopt_get
+    rep #$30
+    and #$00FF
+    asl
+    tax
+    lda.l mc_cv_str,x
+    tay
+    sep #$20
+    jsl mc_put_rtl
+    jml mc_draw_ret         ; same stack fix-up and RTL as the INF CASH draw
+cvopt_end:
+    assert cvopt_end <= $8AFFE8, "convoy option code overflows bank 0A"
+print "convoy option: $8A:FF80-", hex(cvopt_end)

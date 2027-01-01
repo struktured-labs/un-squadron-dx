@@ -28,6 +28,7 @@ run(function()
   shot("rumble_row_" .. MODE)
   press("down", 4, 30)                                         -- INF CASH
   check("down from RUMBLE -> INF CASH", rd(OROW) == 2 and rd(OHL) == 3)
+  press("down", 4, 30)                                         -- CONVOY
   press("down", 4, 30) press("start", 4, 60)                   -- EXIT
   press("up", 4, 20)
   

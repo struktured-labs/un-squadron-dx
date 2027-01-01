@@ -67,9 +67,9 @@ lorom
 !OHL     = $7EF819
 
 if defined("RUMBLE_ROW")
-    !NROWS = 3
+    !NROWS = 4              ; FIRE MODE, RUMBLE, INF CASH, CONVOY
 else
-    !NROWS = 2
+    !NROWS = 3              ; FIRE MODE, INF CASH, CONVOY
 endif
 
 macro chk(addr, b0, b1, b2)
@@ -658,7 +658,7 @@ print "lrsel: $80:FEA0-", hex(lr_p1_end), " $80:FEE1-", hex(lr_p2_end), " $80:FF
 ;; SP PREV: CONTROL PAD rows VULCAN 13, S.WEAPON 14, SP NEXT 15 (labels col 10-12, buttons col 20); ours row 16.
 ;; Text lives after mapcash in the bank-04 tail fill. Do not use $0D:EE40-$0D:FD3F:
 ;; those bytes (including zero fill) are DMA'd into sprite VRAM.
-org $84FF40
+org $84FF95             ; moved up: mapcash (CONVOY strings) now uses $84:FF40-$84:FF94
     assert read4($04FF40) == $FFFFFFFF && read4($04FF60) == $00000000 && read4($04FF80) == $FFFFFFFF && read4($04FFA0) == $00000000 && read4($04FFC0) == $FFFFFFFF, "lrsel: bank 04 options text area is not free"
 lbl_fire:
     dw $4EC8 : db 9 : db "FIRE MODE"

@@ -378,6 +378,15 @@ debrief_compose:
     lda.l $7E00AF
     cmp #$09
     bne .gr_use_stock
+    lda.l $7EF838           ; CONVOY option signature (asm/mapcash.asm)
+    cmp #$D3
+    bne .gr_opt_enh
+    lda.l $7EF837           ; 0 SKIP / 1 STANDARD / 2 ENHANCED
+    cmp #$02
+    beq .gr_opt_enh
+    cmp #$03
+    bcc .gr_use_stock       ; SKIP / STANDARD: stock Saki line
+.gr_opt_enh:
     lda.l !CV_SIG
     cmp #$C5
     bne .gr_use_stock
@@ -451,16 +460,16 @@ debrief_compose:
     jmp .mod_pick
 .mod_em_greg:
     lda #$08                ; early Greg
-    bra .mod_pick
+    jmp .mod_pick
 .mod_em_mickey:
     lda.l $7E00D3
     cmp #$02
     beq .mod_em_tom
     lda #$07                ; early Mickey other
-    bra .mod_pick
+    jmp .mod_pick
 .mod_em_tom:
     lda #$06                ; early Mickey Tomcat
-    bra .mod_pick
+    jmp .mod_pick
 .mod_late:
     lda.l $7E00D2
     cmp #$01
@@ -468,20 +477,29 @@ debrief_compose:
     cmp #$02
     beq .mod_lt_greg
     lda #$01                ; late Shin
-    bra .mod_pick
+    jmp .mod_pick
 .mod_lt_greg:
     lda #$04                ; late Greg
-    bra .mod_pick
+    jmp .mod_pick
 .mod_lt_mickey:
     lda.l $7E00D3
     cmp #$02
     beq .mod_lt_tom
     lda #$03                ; late Mickey other
-    bra .mod_pick
+    jmp .mod_pick
 .mod_lt_tom:
     lda #$02                ; late Mickey Tomcat
-    bra .mod_pick
+    jmp .mod_pick
 .mod_convoy:
+    lda.l $7EF838           ; CONVOY option signature (asm/mapcash.asm)
+    cmp #$D3
+    bne .mc_opt_enh
+    lda.l $7EF837           ; 0 SKIP / 1 STANDARD / 2 ENHANCED
+    cmp #$02
+    beq .mc_opt_enh
+    cmp #$03
+    bcc .mc_stock           ; SKIP / STANDARD: stock Saki line
+.mc_opt_enh:
     lda.l !CV_SIG
     cmp #$C5
     bne .mc_stock

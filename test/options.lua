@@ -8,6 +8,7 @@ local NORUMBLE = os.getenv("UNS_NORUMBLE") == "1"
 local CASH = 0x0F81F
 local CASHROW = NORUMBLE and 1 or 2
 local CASHVRAM = NORUMBLE and 0x4EE0 or 0x4F00
+local CVVRAM = CASHVRAM + 0x20
 local function vtext(addr, n)
   local t = {}
   for i = 0, n - 1 do t[#t + 1] = string.char(emu.read((addr + i) * 2, emu.memType.snesVideoRam)) end
@@ -105,8 +106,13 @@ run(function()
   mv("left") check("INF CASH left -> OFF (kept)", rd(CASH) == 1)
   check("INF CASH toggle leaves other options alone", rd(FIRE) == 0 and rd(RUM) == (NORUMBLE and 0 or 1))
   mv("down")
+  check("down -> CONVOY row", rd(OROW) == CASHROW + 1 and rd(OHL) == CASHROW + 2 and vattr(CVVRAM + 19) == 0x24,
+    hex(rd(OROW)) .. " " .. hex(rd(OHL)))
+  check("CONVOY label and default ENHANCED", vtext(CVVRAM + 8, 6) == "CONVOY" and vtext(CVVRAM + 19, 8) == "ENHANCED",
+    vtext(CVVRAM + 8, 6) .. " / " .. vtext(CVVRAM + 19, 8))
+  mv("down")
   shot("opt_exit")
-  check("down -> EXIT (cursor left our rows)", rd(OHL) == 0 and vattr(CASHVRAM + 19) == 0x28, hex(rd(OHL)))
+  check("down -> EXIT (cursor left our rows)", rd(OHL) == 0 and vattr(CVVRAM + 19) == 0x28, hex(rd(OHL)))
   local gameLevel = false
   hookBoth(0x00, 0xC205, function() gameLevel = true end)
   mv("down")
@@ -114,15 +120,15 @@ run(function()
   mv("up")
   check("up from GAME LEVEL wraps -> EXIT", rd(OHL) == 0 and vattr(0x4F4E) == 0x24, hex(vattr(0x4F4E)))
   mv("up")
-  check("up from EXIT -> last DX row (INF CASH)", rd(OROW) == CASHROW and rd(OHL) == CASHROW + 1, hex(rd(OROW)) .. " " .. hex(rd(OHL)))
-  for i = 1, CASHROW + 1 do mv("up") end
+  check("up from EXIT -> last DX row (CONVOY)", rd(OROW) == CASHROW + 1 and rd(OHL) == CASHROW + 2, hex(rd(OROW)) .. " " .. hex(rd(OHL)))
+  for i = 1, CASHROW + 2 do mv("up") end
   check("up through DX rows -> SOUND MODE row", rows.sound and rd(OHL) == 0, hex(rd(OROW)) .. " " .. hex(rd(OHL)))
   shot("opt_up_sound")
   mv("up") check("up from SOUND MODE -> SP PREV row (kept X)", rows.spprev and rd16(SPPREV) == 0x4000, cfg())
   shot("opt_spprev_X_again")
   mv("l") check("SP PREV <- L (back to default)", rd16(SPPREV) == 0x2000, cfg())
   mv("down")                                    -- SOUND MODE
-  for i = 1, CASHROW + 2 do mv("down") end       -- FIRE MODE ... INF CASH, EXIT
+  for i = 1, CASHROW + 3 do mv("down") end       -- FIRE MODE ... INF CASH, CONVOY, EXIT
   press("start", 4, 60)                                    -- leave the options
   shot("opt_left")
   check("values kept after leaving", rd(FIRE) == 0 and rd(RUM) == (NORUMBLE and 0 or 1) and rd(CASH) == 1 and rd16(SPPREV) == 0x2000, hex(rd(FIRE)) .. hex(rd(RUM)))

@@ -71,6 +71,21 @@ job N/convoy-bounty build/un-squadron-fastrom-opt.sfc test/convoy.lua UNS_CASE=b
 for v in 0 1 2 3 4; do
   job G/convoy-saki_callout_$v $G test/convoy.lua UNS_CASE=saki_callout_$v
 done
+# CONVOY style option (OPTION MODE row CONVOY: SKIP / STANDARD / ENHANCED, default ENHANCED).
+# References first: stock FastROM pillar dumps, and the ENHANCED Hold-SELECT skip result that SKIP must match.
+S="roms/U.N. Squadron (USA) (FastROM).sfc"
+mkdir -p "$OUT/_ref/stock" "$OUT/_ref/holdskip"
+( UNS_RAM=AllZeros UNS_CASE=stock nice -n 19 tools/run_mesen.sh "$S" test/convoy_toggle.lua "$OUT/_ref/stock" 600 >/dev/null 2>&1 ) &
+( UNS_RAM=AllZeros UNS_CASE=ref_holdskip nice -n 19 tools/run_mesen.sh "$G" test/convoy_toggle.lua "$OUT/_ref/holdskip" 600 >/dev/null 2>&1 ) &
+wait
+for rt in R G; do
+  rom=${!rt}
+  job $rt/toggle-menu $rom test/convoy_toggle.lua UNS_CASE=menu
+  job $rt/toggle-skip $rom test/convoy_toggle.lua UNS_CASE=skip UNS_REF=$OUT/_ref/holdskip/ref.txt
+  for c in standard enhanced garbage; do job $rt/toggle-$c $rom test/convoy_toggle.lua UNS_CASE=$c UNS_STOCKDUMP=$OUT/_ref/stock; done
+  for c in standard_skip enhanced_skip; do job $rt/toggle-$c $rom test/convoy_toggle.lua UNS_CASE=$c; done
+done
+job N/toggle-menu build/un-squadron-fastrom-opt.sfc test/convoy_toggle.lua UNS_CASE=menu UNS_NORUMBLE=1 UNS_RAM=AllOnes
 wait
 rc=0
 for d in $(find "$OUT" -mindepth 2 -maxdepth 2 -type d | sort); do

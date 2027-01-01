@@ -33,6 +33,14 @@ def fix_checksum(d):
     return bytes(d)
 
 
+def expand_2mb(d):
+    if len(d) >= 0x200000:
+        return d
+    out = bytearray(d) + bytearray(0x200000 - len(d))
+    out[0x7FD7] = 0x0B  # 2 MB LoROM (FastROM banks $80-$BF)
+    return fix_checksum(bytes(out))
+
+
 def asar(base, out, asms=('rumble.asm',), defs=()):
     """Assemble asm/<name> files (in order) onto `base`; write `out` (checksum fixed) and return its bytes."""
     tmp = out + '.tmp'
@@ -51,15 +59,16 @@ def asar(base, out, asms=('rumble.asm',), defs=()):
 
 
 def ips(src, dst):
-    assert len(dst) == len(src)
+    assert len(dst) >= len(src)
+    def same(k): return k < len(src) and src[k] == dst[k]
     out = bytearray(b'PATCH')
     i = 0
     while i < len(dst):
-        if src[i] == dst[i]:
+        if same(i) or (i >= len(src) and dst[i] == 0):
             i += 1
             continue
         j = i
-        while j < len(dst) and j - i < 0xFFFF and (src[j] != dst[j] or (j + 1 < len(dst) and src[j + 1] != dst[j + 1] and j + 2 < len(dst))):
+        while j < len(dst) and j - i < 0xFFFF and (not (same(j) or (j >= len(src) and dst[j] == 0)) or (j + 1 < len(dst) and not (same(j + 1) or (j + 1 >= len(src) and dst[j + 1] == 0)) and j + 2 < len(dst))):
             j += 1
         off = i
         if off == 0x454F46:  # "EOF" offset: start one byte earlier
@@ -67,6 +76,9 @@ def ips(src, dst):
         chunk = dst[off:j]
         out += off.to_bytes(3, 'big') + len(chunk).to_bytes(2, 'big') + chunk
         i = j
+    if len(dst) > len(src):
+        last = len(dst) - 1
+        out += last.to_bytes(3, 'big') + (1).to_bytes(2, 'big') + dst[last:last+1]
     out += b'EOF'
     return bytes(out)
 
@@ -77,8 +89,11 @@ def apply_ips(src, p):
     while p[i:i + 3] != b'EOF':
         off = int.from_bytes(p[i:i + 3], 'big'); n = int.from_bytes(p[i + 3:i + 5], 'big'); i += 5
         if n == 0:
-            rl = int.from_bytes(p[i:i + 2], 'big'); d[off:off + rl] = p[i + 2:i + 3] * rl; i += 3
+            rl = int.from_bytes(p[i:i + 2], 'big')
+            if off + rl > len(d): d.extend(bytearray(off + rl - len(d)))
+            d[off:off + rl] = p[i + 2:i + 3] * rl; i += 3
         else:
+            if off + n > len(d): d.extend(bytearray(off + n - len(d)))
             d[off:off + n] = p[i:i + n]; i += n
     return bytes(d)
 
@@ -206,10 +221,11 @@ def main():
     # DX extras layer ("opt"): performance pass (asm/opt.asm), convoy-mission skip (asm/cargoskip.asm) and the
     # options layer (asm/lrsel.asm: LR CHANGE default ON, FIRE MODE, RUMBLE rows), the DX default controls (asm/dxdefaults.asm)
     # and the Mickey tweaks (asm/mickey.asm: 4.00 s recovery at 3 HP, Mickey-only reload barrels). Disjoint from rumble and the Gamer sites.
-    EXTRAS = ('opt.asm', 'cargoskip.asm', 'dxdefaults.asm', 'lrsel.asm', 'mickey.asm', 'quips.asm', 'mccoy.asm', 'debrief.asm')
-    fo = asar(fast, os.path.join(ROOT, 'build', 'un-squadron-fastrom-opt.sfc'), EXTRAS)
+    EXTRAS = ('opt.asm', 'cargoskip.asm', 'dxdefaults.asm', 'lrsel.asm', 'mickey.asm', 'quips.asm', 'mccoy.asm', 'debrief.asm', 'convoy.asm')
+    fast2 = expand_2mb(fast)
+    fo = asar(fast2, os.path.join(ROOT, 'build', 'un-squadron-fastrom-opt.sfc'), EXTRAS)
     # RUMBLE_ROW: the options screen gets a RUMBLE ON/OFF row and rumble.asm honours it (default ON)
-    fro = asar(fast, os.path.join(ROOT, 'build', 'un-squadron-fastrom-rumble-opt.sfc'), ('rumble.asm',) + EXTRAS, defs=('RUMBLE_ROW=1',))
+    fro = asar(fast2, os.path.join(ROOT, 'build', 'un-squadron-fastrom-rumble-opt.sfc'), ('rumble.asm',) + EXTRAS, defs=('RUMBLE_ROW=1',))
     # Equivalence references (tools/equiv.sh): the same ROMs with only the DX default controls, none of the speed
     # work / options rows / fire mode, so every difference seen in a replay is the performance layer.
     os.makedirs(os.path.join(ROOT, 'build', 'ref'), exist_ok=True)

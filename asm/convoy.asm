@@ -1,41 +1,67 @@
-;; U.N. Squadron DX — Convoy Side-Mission Overhaul (Phase 1)
+;; U.N. Squadron DX — Convoy Side-Mission Overhaul (Phase 2)
 ;; Lives in expanded 2 MB FastROM bank $A0 ($A0:8000+), with minimal hooks in banks $80/$83/$84.
-;; See docs/convoy-overhaul.md for full architecture, reverse-engineered map, and WRAM layout.
+;; Phase 2 adds:
+;;   - Campaign-weighted procgen variants (0=Canyon Run, 1=Fleeing Convoy, 2=Night Raid) + test override
+;;   - Multi-pillar 2-3 slot gap sequences using unused BG1 screens 10-12 ($7F:5000-$7F:67FF) + WRAM BG1 map
+;;   - Special-Mastery bonus (trucks/multi-kills/targets destroyed with specials; no ammo penalty)
+;;   - Fleeing Convoy truck acceleration, offscreen escape, prorated payouts ($6k/$12k/$20k), and rank caps (D/C)
+;;   - Night Raid CGRAM twilight/midnight palette transform with bright HUD & gold bounty jets
 lorom
 
-;; ================= WRAM ($7EF940-$7EF987, disjoint from rumble/lrsel/cargoskip/quips/mccoy/debrief) =================
-!CV_SIG    = $7EF940        ; $C5 signature (guards power-on WRAM garbage)
-!CV_VER    = $7EF941        ; $01 struct version
-!CV_SEED   = $7EF942        ; 16-bit active seed for this EX run
-!CV_RNG    = $7EF944        ; 16-bit xorshift PRNG state
-!CV_FORCE  = $7EF946        ; $A5 = use !CV_FSEED instead of live entropy (deterministic tests)
-!CV_FSEED  = $7EF947        ; 16-bit forced seed
-!CV_VAR    = $7EF949        ; variant ID (0 = Canyon Run)
-!CV_HITS   = $7EF94A        ; player hits taken in EX (sat $FF)
-!CV_SP     = $7EF94B        ; special weapons fired in EX (sat $FF)
-!CV_BKILL  = $7EF94C        ; bounty jets destroyed in EX
-!CV_BSPWN  = $7EF94D        ; bounty jets spawned in EX
-!CV_LEGIT  = $7EF94E        ; 1 if cleared via legit 3rd cargo kill ($84:C795), 0 if cargoskip
-!CV_RANK   = $7EF94F        ; 0=S, 1=A, 2=B, 3=C, 4=D, $FF=none/skip/timeout
-!CV_BTIME  = $7EF950        ; 16-bit BCD time bonus ($100 units, mult of $10)
-!CV_BHIT   = $7EF952        ; 16-bit BCD no-hit bonus
-!CV_BSP    = $7EF954        ; 16-bit BCD ordnance bonus
-!CV_BJET   = $7EF956        ; 16-bit BCD bounty-kill bonus
-!CV_BTOT   = $7EF958        ; 16-bit BCD total bonus money added to $0F06
-!CV_FRAME  = $7EF95A        ; 16-bit EX elapsed game frames
-!CV_ENT    = $7EF95C        ; 16-bit persistent rolling entropy across runs
-!CV_PSTYLE = $7EF95E        ; generated pillar style index (0..7)
-!CV_PGAP_T = $7EF95F        ; generated gap top row (0 if solid, else 14..18)
-!CV_PGAP_H = $7EF960        ; generated gap height in tiles (0 if solid, else 6..7)
-!CV_PTOP   = $7EF961        ; generated pillar top row (11..20)
-!CV_PWID   = $7EF962        ; generated pillar width in tiles (4..6)
-!CV_PSEQ   = $7EF963        ; next bounty schedule entry index (0..6)
-!CV_BSCHED = $7EF964        ; 6 entries x 4 bytes: {frame_lo, frame_hi, y_px, side} ($7EF964-$7EF97B)
-!CV_BSLOTS = $7EF97C        ; 2 x 16-bit live bounty enemy slot addrs ($7EF97C-$7EF97F)
-!CV_TMP0   = $7EF980        ; 16-bit scratch
-!CV_TMP1   = $7EF982        ; 16-bit scratch
-!CV_TMP2   = $7EF984        ; 16-bit scratch
-!CV_TMP3   = $7EF986        ; 16-bit scratch
+;; ================= WRAM ($7EF940-$7EF9EF, disjoint from rumble/lrsel/cargoskip/quips/mccoy/debrief) =================
+!CV_SIG      = $7EF940      ; $C5 signature (guards power-on WRAM garbage)
+!CV_VER      = $7EF941      ; $02 struct version (Phase 2)
+!CV_SEED     = $7EF942      ; 16-bit active seed for this EX run
+!CV_RNG      = $7EF944      ; 16-bit xorshift798 PRNG state
+!CV_FORCE    = $7EF946      ; $A5 = use !CV_FSEED instead of live entropy
+!CV_FSEED    = $7EF947      ; 16-bit forced seed
+!CV_VAR      = $7EF949      ; active variant: 0=Canyon Run, 1=Fleeing Convoy, 2=Night Raid
+!CV_HITS     = $7EF94A      ; player hits taken in EX (sat $FF)
+!CV_SP       = $7EF94B      ; special weapons fired in EX (sat $FF)
+!CV_BKILL    = $7EF94C      ; bounty jets destroyed in EX
+!CV_BSPWN    = $7EF94D      ; bounty jets spawned in EX
+!CV_LEGIT    = $7EF94E      ; 1 if cleared via legit kill / partial flee clear, 0 if skip/timeout
+!CV_RANK     = $7EF94F      ; 0=S, 1=A, 2=B, 3=C, 4=D, $FF=none/skip/timeout
+!CV_BTIME    = $7EF950      ; 16-bit BCD time bonus ($100 units, mult of $10)
+!CV_BHIT     = $7EF952      ; 16-bit BCD no-hit bonus
+!CV_BSP      = $7EF954      ; 16-bit BCD special-mastery bonus
+!CV_BJET     = $7EF956      ; 16-bit BCD bounty-kill bonus
+!CV_BTOT     = $7EF958      ; 16-bit BCD total bonus money added to $0F06
+!CV_FRAME    = $7EF95A      ; 16-bit EX elapsed game frames
+!CV_ENT      = $7EF95C      ; 16-bit persistent rolling entropy across runs
+!CV_PSTYLE   = $7EF95E      ; slot 0 pillar style index (0..11)
+!CV_PGAP_T   = $7EF95F      ; slot 0 gap top row (0 if solid, else 12..19)
+!CV_PGAP_H   = $7EF960      ; slot 0 gap height in tiles (0 if solid, else 6..7)
+!CV_PTOP     = $7EF961      ; slot 0 pillar top row (10..20)
+!CV_PWID     = $7EF962      ; slot 0 pillar width in tiles (4/6/8)
+!CV_PSEQ     = $7EF963      ; next bounty schedule entry index (0..6)
+!CV_BSCHED   = $7EF964      ; 6 entries x 4 bytes: {frame_lo, frame_hi, y_px, side} ($7EF964-$7EF97B)
+!CV_BSLOTS   = $7EF97C      ; 2 x 16-bit live bounty enemy slot addrs ($7EF97C-$7EF97F)
+!CV_TMP0     = $7EF980      ; 16-bit scratch
+!CV_TMP1     = $7EF982      ; 16-bit scratch
+!CV_TMP2     = $7EF984      ; 16-bit scratch
+!CV_TMP3     = $7EF986      ; 16-bit scratch
+
+;; Phase 2 fields ($7EF988-$7EF9EF)
+!CV_FVAR_EN  = $7EF988      ; $A5 = force variant to !CV_FVAR (deterministic tests)
+!CV_FVAR     = $7EF989      ; forced variant ID (0..2)
+!CV_SP_WIN   = $7EF98A      ; frames remaining in active special-weapon window (0..90)
+!CV_SP_TRK   = $7EF98B      ; trucks killed during special-weapon window (0..3)
+!CV_SP_MULTI = $7EF98C      ; multi-kills scored with a single special (0..$FF)
+!CV_SP_TARGS = $7EF98D      ; total targets/trucks/bounties killed with specials (0..$FF)
+!CV_SP_SHK   = $7EF98E      ; kills scored by current special shot
+!CV_TRK_KILL = $7EF98F      ; trucks destroyed (0..3)
+!CV_TRK_ESC  = $7EF990      ; trucks escaped in Fleeing Convoy (0..3)
+!CV_TRK_SEEN = $7EF991      ; bitmask (bits 0..2) of trucks seen on screen
+!CV_NIGHT_AP = $7EF992      ; 1 once Night Raid palette has been applied
+!CV_PCOUNT   = $7EF993      ; pillar count for this run (2 or 3)
+!CV_PINFO    = $7EF994      ; 3 slots x 8 bytes ($7EF994-$7EF9AB):
+                            ;   +0 screenX, +1 bgScreen (10..12), +2 styleIdx, +3 topRow,
+                            ;   +4 gapTop, +5 gapH, +6 colStart, +7 width
+!CV_SLOT_I   = $7EF9AC      ; loop scratch: current pillar slot index (0..2)
+!CV_SLOT_OFF = $7EF9AD      ; loop scratch: slot * 8
+!CV_BASE_M   = $7EF9AE      ; 16-bit BCD base money ($0200, $0120, or $0060)
+!CV_BGMAP    = $7EF9B0      ; 64-byte writable WRAM copy of EX BG1 screen map ($7EF9B0-$7EF9EF)
 
 ;; Capture existing hook targets BEFORE overwriting
 !PREV_COLD = read3($008A5E)
@@ -98,6 +124,44 @@ org $84C793
     jsl cv_cargo_dec
     nop
 
+;; 9. All 9 BG1 Screen Map lookups (lda ($C6),y / asl / asl / asl -> 5 bytes each)
+assert read1($00E7FA) == $B1 && read1($00E7FB) == $C6 && read1($00E7FC) == $0A && read1($00E7FD) == $0A && read1($00E7FE) == $0A, "convoy: unexpected bytes at $80E7FA"
+org $80E7FA
+    jsl cv_bgmap_read
+    nop
+assert read1($03F370) == $B1 && read1($03F371) == $C6 && read1($03F372) == $0A && read1($03F373) == $0A && read1($03F374) == $0A, "convoy: unexpected bytes at $83F370"
+org $83F370
+    jsl cv_bgmap_read
+    nop
+assert read1($03F3F1) == $B1 && read1($03F3F2) == $C6 && read1($03F3F3) == $0A && read1($03F3F4) == $0A && read1($03F3F5) == $0A, "convoy: unexpected bytes at $83F3F1"
+org $83F3F1
+    jsl cv_bgmap_read
+    nop
+assert read1($03F48A) == $B1 && read1($03F48B) == $C6 && read1($03F48C) == $0A && read1($03F48D) == $0A && read1($03F48E) == $0A, "convoy: unexpected bytes at $83F48A"
+org $83F48A
+    jsl cv_bgmap_read
+    nop
+assert read1($03F4E5) == $B1 && read1($03F4E6) == $C6 && read1($03F4E7) == $0A && read1($03F4E8) == $0A && read1($03F4E9) == $0A, "convoy: unexpected bytes at $83F4E5"
+org $83F4E5
+    jsl cv_bgmap_read
+    nop
+assert read1($03F575) == $B1 && read1($03F576) == $C6 && read1($03F577) == $0A && read1($03F578) == $0A && read1($03F579) == $0A, "convoy: unexpected bytes at $83F575"
+org $83F575
+    jsl cv_bgmap_read
+    nop
+assert read1($03F5C0) == $B1 && read1($03F5C1) == $C6 && read1($03F5C2) == $0A && read1($03F5C3) == $0A && read1($03F5C4) == $0A, "convoy: unexpected bytes at $83F5C0"
+org $83F5C0
+    jsl cv_bgmap_read
+    nop
+assert read1($03F5FE) == $B1 && read1($03F5FF) == $C6 && read1($03F600) == $0A && read1($03F601) == $0A && read1($03F602) == $0A, "convoy: unexpected bytes at $83F5FE"
+org $83F5FE
+    jsl cv_bgmap_read
+    nop
+assert read1($03FEA5) == $B1 && read1($03FEA6) == $C6 && read1($03FEA7) == $0A && read1($03FEA8) == $0A && read1($03FEA9) == $0A, "convoy: unexpected bytes at $83FEA5"
+org $83FEA5
+    jsl cv_bgmap_read
+    nop
+
 ;; ================= Code & Data in Bank $A0 (Expanded 2 MB FastROM) =================
 org $A08000
 
@@ -110,45 +174,61 @@ cv_cold:
     cmp #$C5
     bne .wipe
     lda.l !CV_VER
-    cmp #$01
+    cmp #$02
     beq .done
 .wipe:
-    ;; Preserve forced test seed if pre-poked before boot (!CV_FORCE == $A5)
-    lda.l !CV_FORCE
-    pha
-    lda.l !CV_FSEED
-    pha
-    lda.l !CV_FSEED+1
-    pha
-    ldx #$00
-    lda #$00
-.wloop:
-    sta.l $7EF940,x
-    inx
-    cpx #$50
-    bne .wloop
-    pla : sta.l !CV_FSEED+1
-    pla : sta.l !CV_FSEED
-    pla : cmp #$A5 : bne .no_keep_force
-    sta.l !CV_FORCE
-.no_keep_force:
     lda #$C5
     sta.l !CV_SIG
-    lda #$01
+    lda #$02
     sta.l !CV_VER
-    lda #$3C
+    lda #$00
+    ldx #$02
+.clr:
+    cpx #$06                ; preserve !CV_FORCE/$47-$48 if pre-poked before boot
+    beq .skip_f
+    cpx #$07
+    beq .skip_f
+    cpx #$08
+    beq .skip_f
+    cpx #$48                ; preserve !CV_FVAR_EN ($7EF988) & !CV_FVAR ($7EF989)
+    beq .skip_f
+    cpx #$49
+    beq .skip_f
+    sta.l $7EF940,x
+.skip_f:
+    inx
+    cpx #$B0
+    bne .clr
+    lda #$FF
+    sta.l !CV_RANK
+    lda #$A5
     sta.l !CV_ENT
     lda #$5A
     sta.l !CV_ENT+1
-    lda #$FF
-    sta.l !CV_RANK
 .done:
     plp
     rtl
 
-;; ---- 16-bit Xorshift798 PRNG (A16 -> A16, never 0) ----
-;; Caller must be rep #$20. Uses !CV_TMP0.
-cv_rng16:
+;; ---- BG1 Screen Map read hook ($83:F3F1 & $83:F48A) ----
+;; Entry: M=8, X=8, Y = screen map index (0..63). Returns A = screen_id << 3.
+cv_bgmap_read:
+    lda.l $7E00AF
+    cmp #$09
+    bne .stock
+    phx
+    tyx
+    lda.l !CV_BGMAP,x
+    plx
+    asl : asl : asl
+    rtl
+.stock:
+    lda ($C6),y
+    asl : asl : asl
+    rtl
+
+;; ---- 16-bit xorshift798 PRNG (period 65535; preserves X/Y, returns 16-bit A in M=16) ----
+cv_rand16:
+    rep #$20
     lda.l !CV_RNG
     bne .nz
     lda #$ACE1
@@ -157,13 +237,10 @@ cv_rng16:
     asl #7
     eor.l !CV_TMP0
     sta.l !CV_TMP0
-    xba
-    and #$00FF
-    lsr
+    lsr #9
     eor.l !CV_TMP0
     sta.l !CV_TMP0
-    xba
-    and #$FF00
+    asl #8
     eor.l !CV_TMP0
     bne .ok
     lda #$ACE1
@@ -171,315 +248,485 @@ cv_rng16:
     sta.l !CV_RNG
     rts
 
-;; ---- Stage init ($80:E71B, right after $7F:0000 tilemap & $7E:A000 collision map are built) ----
+;; ---- Stage map-load complete ($80:E71B) ----
+;; Displaced: sep #$30 / lda $AF / cmp #$0A
 cv_stage_init:
     sep #$30
     lda $AF
     cmp #$09
-    beq .is_ex
-    cmp #$0A                ; restore stock compare flags for $80:E721 BNE
-    rtl
+    beq +
+    jmp .exit
++
 
-.is_ex:
-    phb : phx : phy
-    lda.l !CV_SIG
-    cmp #$C5
-    bne .init_sig
-    lda.l !CV_VER
-    cmp #$01
-    beq .sig_ok
-.init_sig:
-    ldx #$00
+    phb : php
+    phk : plb               ; DB = $A0
+
+    ;; 1. Clear per-run trackers
+    sep #$20
     lda #$00
-.sloop:
-    sta.l $7EF940,x
-    inx
-    cpx #$50
-    bne .sloop
-    lda #$C5
-    sta.l !CV_SIG
-    lda #$01
-    sta.l !CV_VER
-    lda #$3C
-    sta.l !CV_ENT
-    lda #$5A
-    sta.l !CV_ENT+1
-.sig_ok:
-    ;; Zero per-run stats
-    lda #$00
-    sta.l !CV_VAR
     sta.l !CV_HITS
     sta.l !CV_SP
     sta.l !CV_BKILL
     sta.l !CV_BSPWN
     sta.l !CV_LEGIT
     sta.l !CV_PSEQ
-    sta.l !CV_FRAME    : sta.l !CV_FRAME+1
-    sta.l !CV_BTIME    : sta.l !CV_BTIME+1
-    sta.l !CV_BHIT     : sta.l !CV_BHIT+1
-    sta.l !CV_BSP      : sta.l !CV_BSP+1
-    sta.l !CV_BJET     : sta.l !CV_BJET+1
-    sta.l !CV_BTOT     : sta.l !CV_BTOT+1
-    sta.l !CV_BSLOTS   : sta.l !CV_BSLOTS+1
-    sta.l !CV_BSLOTS+2 : sta.l !CV_BSLOTS+3
+    sta.l !CV_FRAME
+    sta.l !CV_FRAME+1
+    sta.l !CV_BSLOTS
+    sta.l !CV_BSLOTS+1
+    sta.l !CV_BSLOTS+2
+    sta.l !CV_BSLOTS+3
+    sta.l !CV_BTIME
+    sta.l !CV_BTIME+1
+    sta.l !CV_BHIT
+    sta.l !CV_BHIT+1
+    sta.l !CV_BSP
+    sta.l !CV_BSP+1
+    sta.l !CV_BJET
+    sta.l !CV_BJET+1
+    sta.l !CV_BTOT
+    sta.l !CV_BTOT+1
+    sta.l !CV_SP_WIN
+    sta.l !CV_SP_TRK
+    sta.l !CV_SP_MULTI
+    sta.l !CV_SP_TARGS
+    sta.l !CV_SP_SHK
+    sta.l !CV_TRK_KILL
+    sta.l !CV_TRK_ESC
+    sta.l !CV_TRK_SEEN
+    sta.l !CV_NIGHT_AP
     lda #$FF
     sta.l !CV_RANK
 
-    ;; Seed PRNG: forced seed if !CV_FORCE == $A5, else rolling entropy + frame/pad
+    ;; 2. Compute or load seed
     lda.l !CV_FORCE
     cmp #$A5
     bne .live_seed
     rep #$20
     lda.l !CV_FSEED
-    bne .seed_set
+    bne .seed_ok
     lda #$0001
-    bra .seed_set
+    bra .seed_ok
 .live_seed:
     rep #$20
-    lda.l !CV_ENT
+    lda $001A
+    eor.l !CV_ENT
+    eor $00CC
+    eor $00E0
     clc
     adc #$9E37
-    eor $0069
-    eor $009B
-    ora #$0001
-    sta.l !CV_ENT
-.seed_set:
+    bne .seed_ok
+    lda #$ACE1
+.seed_ok:
     sta.l !CV_SEED
     sta.l !CV_RNG
-    jsr cv_rng16            ; warm up 1 step
+    eor #$B504
+    sta.l !CV_ENT
 
-    jsr cv_gen_bounty
-    jsr cv_gen_pillar
+    ;; 3. Choose variant (test override or campaign-weighted procgen)
+    sep #$20
+    lda.l !CV_FVAR_EN
+    cmp #$A5
+    bne .pick_var
+    lda.l !CV_FVAR
+    cmp #$03
+    bcc .var_ok
+    lda #$00
+    bra .var_ok
+.pick_var:
+    jsr cv_rand16
+    sep #$20
+    and #$07                ; r = 0..7
+    sta.l !CV_TMP0
+    lda.l $7E00AE           ; campaign cleared-stage counter (BCD: $01 early .. $0A late)
+    cmp #$04
+    bcs .late_var
+    ;; Early campaign ($AE < 4): 0..3 -> Canyon (50%), 4..6 -> Fleeing (37.5%), 7 -> Night (12.5%)
+    lda.l !CV_TMP0
+    cmp #$04
+    bcc .v_canyon
+    cmp #$07
+    bcc .v_flee
+    bra .v_night
+.late_var:
+    ;; Later campaign ($AE >= 4): 0..1 -> Canyon (25%), 2..4 -> Fleeing (37.5%), 5..7 -> Night (37.5%)
+    lda.l !CV_TMP0
+    cmp #$02
+    bcc .v_canyon
+    cmp #$05
+    bcc .v_flee
+.v_night:
+    lda #$02
+    bra .var_ok
+.v_flee:
+    lda #$01
+    bra .var_ok
+.v_canyon:
+    lda #$00
+.var_ok:
+    sta.l !CV_VAR
 
+    ;; 4. Generate 6-jet procgen bounty schedule
+    jsr cv_gen_bounties
+
+    ;; 5. Generate 2-3 pillar multi-screen gap sequence
+    jsr cv_gen_pillars
+
+    plp : plb
+.exit:
     sep #$30
-    ply : plx : plb
     lda $AF
-    cmp #$0A                ; EX ($09) != $0A -> Z=0 for $80:E721 BNE
+    cmp #$0A
     rtl
 
-;; ---- Generate 6 bounty jet spawns into !CV_BSCHED ----
-cv_gen_bounty:
+;; ---- Generate 6-entry bounty schedule ----
+cv_gen_bounties:
     rep #$20
-    sep #$10
-    jsr cv_rng16
-    and #$003F
-    clc
-    adc #$0096              ; first spawn at frame 150..213 (~2.5..3.5 s)
+    lda #$00DC              ; first bounty around frame 220 (~3.7s)
     sta.l !CV_TMP1
+    sep #$10
     ldx #$00
-.bloop:
-    lda.l !CV_TMP1
-    sta.l !CV_BSCHED,x
-    jsr cv_rng16
-    and #$005F
-    clc
-    adc #$0038              ; y in $38..$97 (safe band)
-    sep #$20
-    sta.l !CV_BSCHED+2,x
-    xba
-    and #$01                ; side 0 (right) or 1 (left)
-    sta.l !CV_BSCHED+3,x
+.loop:
+    jsr cv_rand16
     rep #$20
-    jsr cv_rng16
-    and #$003F
-    clc
-    adc #$00B4              ; +180..243 frames (3.0..4.0 s)
+    and #$007F              ; +0..127 frames jitter
     clc
     adc.l !CV_TMP1
+    sta.l !CV_BSCHED,x      ; frame_lo, frame_hi
+    clc
+    adc #$00FA              ; +250 frames (~4.2s) base spacing
     sta.l !CV_TMP1
+    jsr cv_rand16
+    sep #$20
+    and #$3F                ; 0..63
+    clc
+    adc #$28                ; Y = 40..103 px
+    sta.l !CV_BSCHED+2,x
+    jsr cv_rand16
+    sep #$20
+    and #$01                ; side: 0=right, 1=left
+    sta.l !CV_BSCHED+3,x
     inx : inx : inx : inx
-    cpx #24
-    bne .bloop
+    cpx #$18
+    bne .loop
     rts
 
-;; ---- Pillar Archetype Table (8 strictly passable patterns) ----
-;; Each entry (4 B): top_row, width (4..6), gap_top (0=solid), gap_height (0=solid, >=6 if gapped)
+;; ---- Pillar Archetype Table (12 strictly passable entries, 8 bytes each) ----
+;; Layout: topRow, gapTop (0=solid), gapH (0 or 6..7 -> 48..56px), colStart (8..10), width (4/6/8), maskLo, maskHi, pad
 cv_pillar_tbl:
-    db 17, 6,  0, 0         ; 0: stock-like medium solid
-    db 20, 6,  0, 0         ; 1: low wide mound
-    db 14, 4,  0, 0         ; 2: tall narrow spire
-    db 15, 5,  0, 0         ; 3: tall solid monolith
-    db 11, 6, 14, 6         ; 4: high-gap archway (rows 14..19 open, 48px)
-    db 11, 6, 16, 6         ; 5: mid-gap archway  (rows 16..21 open, 48px)
-    db 12, 5, 18, 6         ; 6: low-gap archway  (rows 18..23 open, 48px)
-    db 11, 4, 15, 7         ; 7: wide-gap tall arch (rows 15..21 open, 56px)
+    db 20,  0, 0, 10, 4, $00, $18, 0   ;  0: Solid Low Narrow   (rows 20..25, 160px sky)
+    db 18,  0, 0,  9, 6, $00, $3C, 0   ;  1: Solid Med Medium   (rows 18..25, 144px sky)
+    db 15,  0, 0, 10, 4, $00, $18, 0   ;  2: Solid Tall Narrow  (rows 15..25, 120px sky)
+    db 20,  0, 0,  8, 8, $00, $7E, 0   ;  3: Solid Low Wide     (rows 20..25, 160px sky)
+    db 10, 13, 6, 10, 4, $00, $18, 0   ;  4: Arch High Narrow   (gap 13..18 = 48px)
+    db 11, 16, 6, 10, 4, $00, $18, 0   ;  5: Arch Mid  Narrow   (gap 16..21 = 48px)
+    db 12, 19, 6, 10, 4, $00, $18, 0   ;  6: Arch Low  Narrow   (gap 19..24 = 48px)
+    db 10, 13, 7,  9, 6, $00, $3C, 0   ;  7: Arch High Medium   (gap 13..19 = 56px)
+    db 11, 16, 7,  9, 6, $00, $3C, 0   ;  8: Arch Mid  Medium   (gap 16..22 = 56px)
+    db 12, 18, 7,  9, 6, $00, $3C, 0   ;  9: Arch Low  Medium   (gap 18..24 = 56px)
+    db 11, 15, 7,  8, 8, $00, $7E, 0   ; 10: Arch Mid  Wide     (gap 15..21 = 56px)
+    db 10, 12, 7,  8, 8, $00, $7E, 0   ; 11: Arch High Wide     (gap 12..18 = 56px)
 
-cv_rock_cap:
-    dw $11BA, $1A91, $1A92, $1A93, $1A94, $1A95
-cv_rock_body:
-    dw $1AC0, $1ED1, $1E7B, $1E6C, $1E6D, $1AD5
-cv_rock_base:
-    dw $1F00, $1F01, $1F02, $1F03, $1F04, $1F05
+;; Slot X layouts with guaranteed minimum reaction distance (>= 2 screens = 512px)
+cv_x2_tbl:
+    db 4, 7, 0
+    db 3, 7, 0
+    db 4, 8, 0
+    db 3, 8, 0
 
-cv_col_mask_tbl:
-    dw $1800, $3800, $7800  ; width 4, 5, 6 collision masks
+cv_x3_tbl:
+    db 2, 4, 7
+    db 2, 4, 8
 
-;; ---- Generate varied pillar into $7F:4800 (visual) and $7E:B000 (collision) ----
-cv_gen_pillar:
-    rep #$20
-    jsr cv_rng16
+;; ---- Generate 2-3 independent pillar screens (Screens 10..12) + collision ----
+cv_gen_pillars:
+    ;; A. Copy 64-byte stock EX BG1 screen map ($81:AB8A) to !CV_BGMAP, replacing stock $09 with $02
     sep #$30
-    and #$07
-    sta.l !CV_PSTYLE
-    asl #2
-    tax
-    lda.l cv_pillar_tbl,x
-    sta.l !CV_PTOP
-    lda.l cv_pillar_tbl+1,x
-    sta.l !CV_PWID
-    lda.l cv_pillar_tbl+2,x
-    sta.l !CV_PGAP_T
-    lda.l cv_pillar_tbl+3,x
-    sta.l !CV_PGAP_H
+    ldx #$00
+.cp_map:
+    lda.l $81AB8A,x
+    cmp #$09
+    bne .not9
+    lda #$02
+.not9:
+    sta.l !CV_BGMAP,x
+    inx
+    cpx #$40
+    bne .cp_map
 
-    ;; Copy clean desert canyon Screen 02 ($7F:1000) -> Screen 09 ($7F:4800)
+    ;; B. Clear stock pillar collision masks at screen X=4 ($7E:B010) and X=7 ($7E:B01C) for rows 0..25
     rep #$30
     ldx #$0000
-.cp_scr:
-    lda.l $7F1000,x
-    sta.l $7F4800,x
-    inx : inx
-    cpx #$0800
-    bne .cp_scr
-
-    ;; Lookup collision bitmask for width 4..6 -> !CV_TMP3
-    sep #$20
-    lda.l !CV_PWID
-    sec
-    sbc #$04
-    asl
-    rep #$30
-    and #$00FF
-    tax
-    lda.l cv_col_mask_tbl,x
-    sta.l !CV_TMP3
-
-    ;; Loop rows r = 11..25
-    sep #$20
-    lda #11
-    sta.l !CV_TMP1
-.row_loop:
-    lda.l !CV_TMP1
-    cmp #25
-    bcs .skip_col_clr
-    rep #$30
-    and #$00FF
-    asl #7
-    tax
-    lda.l $7EB010,x
-    and #$03FF
+    lda #$0000
+.clr_stock:
     sta.l $7EB010,x
-    lda.l $7EB01C,x
-    and #$03FF
     sta.l $7EB01C,x
-    sep #$20
-.skip_col_clr:
-    lda.l !CV_TMP1
-    cmp.l !CV_PTOP
-    bcs .ge_top
-    jmp .next_row
-.ge_top:
-    lda.l !CV_PGAP_H
-    beq .is_solid
-    lda.l !CV_TMP1
-    cmp.l !CV_PGAP_T
-    bcc .is_solid
-    lda.l !CV_PGAP_T
-    clc
-    adc.l !CV_PGAP_H
-    sta.l !CV_TMP2
-    lda.l !CV_TMP1
-    cmp.l !CV_TMP2
-    bcs .is_solid
-    jmp .next_row           ; inside threadable gap -> air
+    txa : clc : adc #$0080 : tax
+    lda #$0000
+    cpx #$0D00
+    bne .clr_stock
 
-.is_solid:
-    lda.l !CV_TMP1
-    cmp #25
-    bcs .draw_tiles
-    rep #$30
-    and #$00FF
-    asl #7
+    ;; C. Decide pillar count (2 or 3) and slot X positions
+    sep #$10
+    jsr cv_rand16
+    sep #$20
+    and #$01
+    clc : adc #$02          ; 2 or 3
+    sta.l !CV_PCOUNT
+
+    cmp #$03
+    beq .pick_x3
+    jsr cv_rand16
+    sep #$20
+    and #$03                ; 0..3
+    sta.l !CV_TMP0
+    asl : clc : adc.l !CV_TMP0
     tax
-    lda.l $7EB010,x
-    ora.l !CV_TMP3
-    sta.l $7EB010,x
-    lda.l $7EB01C,x
-    ora.l !CV_TMP3
-    sta.l $7EB01C,x
+    lda.w cv_x2_tbl,x     : sta.l !CV_PINFO+0
+    lda.w cv_x2_tbl+1,x   : sta.l !CV_PINFO+8
+    lda #$00              : sta.l !CV_PINFO+16
+    bra .gen_styles
+.pick_x3:
+    jsr cv_rand16
     sep #$20
+    and #$01                ; 0..1
+    sta.l !CV_TMP0
+    asl : clc : adc.l !CV_TMP0
+    tax
+    lda.w cv_x3_tbl,x     : sta.l !CV_PINFO+0
+    lda.w cv_x3_tbl+1,x   : sta.l !CV_PINFO+8
+    lda.w cv_x3_tbl+2,x   : sta.l !CV_PINFO+16
 
-.draw_tiles:
-    rep #$20
-    lda #cv_rock_body
-    sta.l !CV_TMP0
+    ;; D. Pick archetype per slot with slalom variation (avoid identical consecutive archway gaps)
+.gen_styles:
+    lda #$00
+    sta.l !CV_SLOT_I
+    sta.l !CV_SLOT_OFF
+    lda #$FF
+    sta.l !CV_BASE_M+1      ; previous slot gapTop ($FF = none)
+.style_loop:
+    jsr cv_rand16
     sep #$20
-    lda.l !CV_TMP1
-    cmp.l !CV_PTOP
-    beq .use_cap
-    cmp #25
-    beq .use_base
-    lda.l !CV_PGAP_H
-    beq .do_draw
-    lda.l !CV_PGAP_T
-    clc
-    adc.l !CV_PGAP_H
-    cmp.l !CV_TMP1
-    beq .use_cap
-    lda.l !CV_PGAP_T
-    dec
-    cmp.l !CV_TMP1
-    bne .do_draw
-.use_base:
-    rep #$20
-    lda #cv_rock_base
-    sta.l !CV_TMP0
-    sep #$20
-    bra .do_draw
-.use_cap:
-    rep #$20
-    lda #cv_rock_cap
-    sta.l !CV_TMP0
-    sep #$20
-
-.do_draw:
-    ;; Set DB = $A0 so we can read (0,y) from bank $A0 while writing $7F:4800,x
-    phb
-    lda #$A0
-    pha
-    plb
-    rep #$30
-    lda.l !CV_TMP1
-    and #$00FF
-    asl #6
-    clc
-    adc #$0014                 ; col 10 * 2
-    tax                     ; X = offset into $7F:4800
-    lda.l !CV_PWID
-    and #$00FF
-    sta.l !CV_TMP2
+    and #$0F                ; 0..15 -> 0..11 (bias 12..15 -> archways 4..7)
+    cmp #$0C
+    bcc .st_ok
+    sec : sbc #$08
+.st_ok:
+    sta.l !CV_TMP0          ; candidate styleIdx
+    asl #3
+    tay                     ; Y = styleIdx * 8
+    lda.w cv_pillar_tbl+1,y ; gapTop
+    beq .accept_st
+    cmp.l !CV_BASE_M+1      ; same gapTop as previous slot?
+    bne .accept_st
     lda.l !CV_TMP0
-    tay                     ; Y = ROM addr in bank $A0
-.tloop:
-    lda $0000,y             ; reads $A0:0000+Y (DB=$A0)
-    sta.l $7F4800,x
-    iny : iny
-    inx : inx
-    lda.l !CV_TMP2
-    dec
-    sta.l !CV_TMP2
-    bne .tloop
+    inc a
+    cmp #$0C
+    bcc .st_ok2
+    lda #$04
+.st_ok2:
+    sta.l !CV_TMP0
+    asl #3
+    tay
+.accept_st:
+    ;; X = slot * 8 (for long indexed STA.l !CV_PINFO,x), Y = styleIdx * 8 (for LDA.w cv_pillar_tbl,y)
+    lda.l !CV_SLOT_OFF
+    tax
+    lda.l !CV_SLOT_I
+    clc : adc #$0A          ; bgScreen = 10 + slot (10, 11, 12)
+    sta.l !CV_PINFO+1,x
+    lda.l !CV_TMP0
+    sta.l !CV_PINFO+2,x
+    lda.w cv_pillar_tbl+0,y : sta.l !CV_PINFO+3,x ; topRow
+    lda.w cv_pillar_tbl+1,y : sta.l !CV_PINFO+4,x ; gapTop
+    sta.l !CV_BASE_M+1
+    lda.w cv_pillar_tbl+2,y : sta.l !CV_PINFO+5,x ; gapH
+    lda.w cv_pillar_tbl+3,y : sta.l !CV_PINFO+6,x ; colStart
+    lda.w cv_pillar_tbl+4,y : sta.l !CV_PINFO+7,x ; width
+
+    jsr cv_build_one_pillar
+
+    sep #$30
+    lda.l !CV_SLOT_OFF
+    clc : adc #$08
+    sta.l !CV_SLOT_OFF
+    lda.l !CV_SLOT_I
+    inc a
+    sta.l !CV_SLOT_I
+    cmp.l !CV_PCOUNT
+    bcs +
+    jmp .style_loop
++
+
+    ;; Mirror slot 0 into Phase 1 legacy fields (!CV_PSTYLE..PWID)
     sep #$20
+    lda.l !CV_PINFO+2 : sta.l !CV_PSTYLE
+    lda.l !CV_PINFO+3 : sta.l !CV_PTOP
+    lda.l !CV_PINFO+4 : sta.l !CV_PGAP_T
+    lda.l !CV_PINFO+5 : sta.l !CV_PGAP_H
+    lda.l !CV_PINFO+7 : sta.l !CV_PWID
+    rts
+
+;; ---- Build one pillar slot (uses !CV_SLOT_I and !CV_SLOT_OFF) ----
+cv_build_one_pillar:
+    ;; 1. Copy 2048 bytes ($800) from Screen 02 ($7F:1000) -> Screen (10+slot) ($7F:5000 + slot*$800)
+    sep #$30
+    lda.l !CV_SLOT_I
+    rep #$30
+    and #$00FF
+    xba                     ; * $0100
+    asl #3                  ; * $0800
+    clc : adc #$5000
+    sta.l !CV_TMP2          ; dest base in bank $7F ($5000, $5800, or $6000)
+
+    ;; Copy using MVN $7F, $7F (src X=$1000, dst Y=destBase, count A=$07FF) - fast & clean!
+    phb
+    ldx #$1000
+    lda.l !CV_TMP2
+    tay
+    lda #$07FF
+    mvn $7F, $7F
     plb
+
+    ;; 2. Register bgScreen (10+slot) in !CV_BGMAP[32 + screenX]
+    sep #$30
+    lda.l !CV_SLOT_OFF
+    tax
+    lda.l !CV_PINFO+1,x     ; bgScreen (10..12)
+    pha
+    lda.l !CV_PINFO+0,x     ; screenX (3..8)
+    clc : adc #$20          ; row 1 offset (32)
+    tax
+    pla
+    sta.l !CV_BGMAP,x
+
+    ;; 3. Collision base offset in bank $7E: $B000 + screenX * 4
+    lda.l !CV_SLOT_OFF
+    tax
+    lda.l !CV_PINFO+0,x
+    rep #$20
+    and #$00FF
+    asl #2                  ; screenX * 4
+    clc : adc #$B000
+    sta.l !CV_TMP1          ; collision base in $7E
+
+    ;; 4. Fetch 16-bit collision mask into !CV_TMP0
+    sep #$20
+    lda.l !CV_PINFO+2,x     ; styleIdx
+    asl #3
+    tay
+    rep #$20
+    lda.w cv_pillar_tbl+5,y
+    sta.l !CV_TMP0
+
+    ;; 5. Stamp rows topRow..25 into BG1 screen ($7F:destBase) and collision ($7E:collBase)
+    sep #$30
+    lda.l !CV_PINFO+3,x     ; topRow
+    sta.l !CV_TMP3          ; lo = curRow
+    lda.l !CV_PINFO+4,x
+    clc : adc.l !CV_PINFO+5,x
+    sta.l !CV_TMP3+1        ; hi = gapBot
+
+.row_loop:
+    sep #$30
+    lda.l !CV_SLOT_OFF
+    tax
+    lda.l !CV_TMP3          ; curRow
+    cmp #26
+    bcc +
+    jmp .rows_done
++
+
+    ;; Skip if inside open gap
+    lda.l !CV_PINFO+5,x     ; gapH
+    beq .solid_row
+    lda.l !CV_TMP3
+    cmp.l !CV_PINFO+4,x     ; curRow < gapTop?
+    bcc .solid_row
+    cmp.l !CV_TMP3+1        ; curRow >= gapBot?
+    bcs .solid_row
+    jmp .next_row
+
+.solid_row:
+    ;; Write collision mask at $7E:(collBase + curRow * $80) using X (long indexed!)
+    lda.l !CV_TMP3
+    rep #$30
+    and #$00FF
+    asl #7                  ; curRow * $80
+    clc : adc.l !CV_TMP1
+    tax
+    lda.l !CV_TMP0
+    sta.l $7E0000,x
+
+    ;; Stamp BG1 rock tiles at $7F:(destBase + curRow * 64 + colStart * 2) for width tiles
+    ;; Rock tile source: stock Screen 09 row 21 ($7F:4D54 left, $7F:4D56/$7F:4D58 body, $7F:4D5E right)
+    sep #$30
+    lda.l !CV_SLOT_OFF
+    tax
+    lda.l !CV_PINFO+6,x     ; colStart (8..10)
+    asl a                   ; colStart * 2 (16..20)
+    pha                     ; stack: colStart*2 (1 byte)
+    lda.l !CV_PINFO+7,x     ; width (4, 6, or 8)
+    pha                     ; stack: width (1 byte), colStart*2 (1 byte)
+
+    lda.l !CV_TMP3          ; curRow
+    rep #$30
+    and #$00FF
+    asl #6                  ; curRow * 64
+    clc : adc.l !CV_TMP2    ; + destBase
+    tay                     ; Y = row start in $7F
+
+    sep #$20
+    pla                     ; width (4, 6, or 8)
+    pha                     ; keep width on stack? No, transfer to Y after computing X!
+    ;; Stack right now: [width (1B), colStart*2 (1B)]
+    ;; Pop width -> !CV_BASE_M (temp byte), pop colStart*2 -> add to Y -> X!
+    pla                     ; width
+    sta.l !CV_BASE_M
+    pla                     ; colStart * 2
+    rep #$20
+    and #$00FF
+    pha
+    tya
+    clc : adc 1,s
+    tax                     ; X = exact dest offset in bank $7F!
+    pla                     ; clean stack
+
+    lda.l !CV_BASE_M
+    and #$00FF
+    tay                     ; Y = remaining tile count (4, 6, or 8)
+
+    ;; Left edge tile
+    lda.l $7F4D54
+    sta.l $7F0000,x
+    inx : inx
+    dey
+.mid_t:
+    cpy #$0001
+    beq .right_t
+    tya
+    bit #$0001
+    beq .body_a
+    lda.l $7F4D56
+    bra .put_t
+.body_a:
+    lda.l $7F4D58
+.put_t:
+    sta.l $7F0000,x
+    inx : inx
+    dey
+    bra .mid_t
+.right_t:
+    lda.l $7F4D5E
+    sta.l $7F0000,x
 
 .next_row:
-    lda.l !CV_TMP1
-    inc
-    sta.l !CV_TMP1
-    cmp #26
-    bcs .pillar_done
+    sep #$30
+    lda.l !CV_TMP3
+    inc a
+    sta.l !CV_TMP3
     jmp .row_loop
-.pillar_done:
+.rows_done:
     rts
 
 ;; ---- Player hit hook ($84:E1D5) ----
@@ -487,15 +734,13 @@ cv_hit:
     jsl !PREV_HIT
     php
     sep #$20
-    lda $00AF
+    lda.l $7E00AF
     cmp #$09
-    bne .done
-    lda $00AB
     bne .done
     lda.l !CV_HITS
     cmp #$FF
     beq .done
-    inc
+    inc a
     sta.l !CV_HITS
 .done:
     plp
@@ -511,27 +756,62 @@ else
 endif
     php
     sep #$20
-    lda $00AF
+    lda.l $7E00AF
     cmp #$09
-    bne .done
-    lda $00AB
     bne .done
     lda.l !CV_SP
     cmp #$FF
-    beq .done
-    inc
+    beq .win
+    inc a
     sta.l !CV_SP
+.win:
+    lda #90                 ; 90-frame (1.5s) special-mastery tracking window
+    sta.l !CV_SP_WIN
+    lda #$00
+    sta.l !CV_SP_SHK
 .done:
     plp
     rtl
 
-;; ---- EX per-frame tick ($84:C652): bounty jet scheduler + gold palette ----
+
+;; ---- EX per-frame tick ($84:C652): Night Raid, Fleeing Convoy, bounty scheduler + gold palette ----
 cv_ex_tick:
     php : phb : phx : phy
+    phk : plb               ; DB = $A0
+
     rep #$20
     lda.l !CV_FRAME
-    inc
+    inc a
     sta.l !CV_FRAME
+
+    ;; Decrement special-mastery active window if > 0
+    sep #$20
+    lda.l !CV_SP_WIN
+    beq .sp_zero
+    dec a
+    sta.l !CV_SP_WIN
+.sp_zero:
+
+    ;; Night Raid: apply darkened midnight CGRAM transform once after stage init
+    lda.l !CV_VAR
+    cmp #$02
+    bne .not_night
+    lda.l !CV_NIGHT_AP
+    bne .not_night
+    rep #$20
+    lda.l !CV_FRAME
+    cmp #$0002
+    bcc .not_night
+    jsr cv_apply_night_pal
+.not_night:
+
+    ;; Fleeing Convoy: accelerate trucks rightward and check offscreen escape
+    sep #$20
+    lda.l !CV_VAR
+    cmp #$01
+    bne .not_flee
+    jsr cv_flee_tick
+.not_flee:
 
     ;; Maintain 2 tracked bounty jet slots: free dead ones & apply gold palette ($2E = pal 7)
     sep #$30
@@ -557,7 +837,7 @@ cv_ex_tick:
     beq .slot_dead
 .still_alive:
     lda.l !CV_TMP2
-    inc
+    inc a
     sta.l !CV_TMP2
     lda.l $7E0001,x
     cmp #$F7
@@ -579,7 +859,7 @@ cv_ex_tick:
 .chk_next:
     sep #$30
     lda.l !CV_TMP3
-    inc : inc
+    inc a : inc a
     sta.l !CV_TMP3
     cmp #$04
     bne .chk_loop
@@ -602,7 +882,7 @@ cv_ex_tick:
 .do_spawn:
     sep #$20
     lda.l !CV_PSEQ
-    inc
+    inc a
     sta.l !CV_PSEQ
     lda.l !CV_TMP2
     cmp #2
@@ -668,7 +948,7 @@ cv_ex_tick:
 .inc_spwn:
     sep #$20
     lda.l !CV_BSPWN
-    inc
+    inc a
     sta.l !CV_BSPWN
 
 .tick_done:
@@ -680,173 +960,380 @@ cv_ex_tick:
     lda $31
     rtl
 
-;; ---- Money reward queue hook ($83:FE30): count bounty jet kills ----
+;; ---- Night Raid CGRAM Palette Transform ----
+cv_apply_night_pal:
+    rep #$30
+    lda #$2842              ; midnight navy backdrop (B=10, G=2, R=2)
+    sta.l $7E0700
+
+    ldx #$0040              ; start at color 32 ($7E:0740)
+.pal_loop:
+    lda.l $7E0700,x
+    beq .pal_next
+    sta.l !CV_TMP0
+    and #$001F
+    lsr #2
+    sta.l !CV_TMP1          ; R'
+    lda.l !CV_TMP0
+    and #$03E0
+    lsr #2
+    and #$03E0
+    ora.l !CV_TMP1
+    sta.l !CV_TMP1          ; R' | G'
+    lda.l !CV_TMP0
+    and #$7C00
+    lsr #1
+    and #$7C00
+    clc : adc #$1000        ; +4 blue bias (cool moonlit tint)
+    cmp #$7C00
+    bcc .b_ok
+    lda #$7C00
+.b_ok:
+    ora.l !CV_TMP1
+    sta.l $7E0700,x
+.pal_next:
+    inx : inx
+    cpx #$0100              ; stop at $7E:0800 (sprite palettes untouched!)
+    bne .pal_loop
+
+    sep #$20
+    lda #$01
+    sta.l $7E006C           ; flag NMI CGRAM DMA
+    sta.l !CV_NIGHT_AP
+    rts
+
+;; ---- Fleeing Convoy Per-Frame Update ----
+cv_flee_tick:
+    rep #$20
+    lda.l !CV_FRAME
+    cmp #120                ; 2s grace before accelerating
+    bcs +
+    jmp .f_done
++
+    cmp #960
+    bcs .do_step
+    cmp #540
+    bcs .every2
+    and #$0003
+    bne .check_seen_only
+    bra .do_step
+.every2:
+    and #$0001
+    bne .check_seen_only
+.do_step:
+    sep #$20
+    lda #$01
+    sta.l !CV_TMP2
+    bra .loop_trucks
+.check_seen_only:
+    sep #$20
+    lda #$00
+    sta.l !CV_TMP2
+
+.loop_trucks:
+    sep #$20
+    lda #$00
+    sta.l !CV_TMP3          ; i = 0..2
+    lda #$01
+    sta.l !CV_TMP3+1        ; bitmask = 1 << i
+    rep #$10
+    ldx #$1500
+.trk_loop:
+    sep #$20
+    lda.l $7E0000,x
+    bmi +
+    jmp .trk_next
++
+    lda.l $7E0001,x
+    cmp #$64
+    beq +
+    jmp .trk_next
++
+    rep #$20
+    lda.l $7E0011,x
+    bpl +
+    jmp .trk_step
++
+    cmp #$00F8
+    bcs .chk_esc
+    sep #$20
+    lda.l !CV_TRK_SEEN
+    ora.l !CV_TMP3+1
+    sta.l !CV_TRK_SEEN
+    rep #$20
+.chk_esc:
+    sep #$20
+    lda.l !CV_TRK_SEEN
+    and.l !CV_TMP3+1
+    beq .trk_step
+    rep #$20
+    lda.l $7E0011,x
+    cmp #$0118
+    bcc .trk_step
+
+    ;; TRUCK ESCAPED!
+    sep #$20
+    lda #$00
+    sta.l $7E0000,x
+    lda.l !CV_TRK_ESC
+    inc a
+    sta.l !CV_TRK_ESC
+    lda.l $7E14F0
+    beq .trk_next
+    dec a
+    sta.l $7E14F0
+    bne .trk_next
+
+    ;; All 3 trucks resolved (killed + escaped == 3)!
+    lda #$00
+    sta.l $7E14C0           ; kill EX timer controller
+    lda.l !CV_TRK_KILL
+    bne .partial_clear
+    ;; 0 trucks killed -> NO BONUS (timeout equivalent)
+    lda #$88
+    sta.l $7E00B2
+    sta.l $7E00AB
+    bra .trigger_end
+.partial_clear:
+    lda #$01
+    sta.l !CV_LEGIT
+    lda #$88
+    sta.l $7E00AB
+.trigger_end:
+    phx : php
+    phd
+    rep #$20
+    lda #$0000
+    tcd
+    sep #$20
+    rep #$10
+    lda #$CF
+    xba
+    lda #$AE
+    ldx #$0000
+    jsl $8081BD
+    pld
+    plp : plx
+    bra .f_done
+
+.trk_step:
+    sep #$20
+    lda.l !CV_TMP2
+    beq .trk_next
+    rep #$20
+    lda.l $7E0011,x
+    inc a
+    sta.l $7E0011,x
+
+.trk_next:
+    rep #$20
+    txa : clc : adc #$0040 : tax
+    sep #$20
+    lda.l !CV_TMP3+1
+    asl a
+    sta.l !CV_TMP3+1
+    lda.l !CV_TMP3
+    inc a
+    sta.l !CV_TMP3
+    cmp #$03
+    bcs +
+    jmp .trk_loop
++
+.f_done:
+    rts
+
+;; ---- Money reward queue hook ($83:FE30): bounty kills + special-mastery target/multi-kills ----
 cv_money_q:
     php                     ; stock instruction at $83:FE30 (saved for $83:FE40 PLP!)
     sep #$20
     pha                     ; save 8-bit money table index
-    lda $00AF
+    lda.l $7E00AF
     cmp #$09
     bne .mq_orig
-    lda $00AB
+    lda.l $7E00AB
     bne .mq_orig
+
+    ;; 1. Special-mastery target / multi-kill tracking if special window is active
+    lda.l !CV_SP_WIN
+    beq .mq_bounty
+    lda.l !CV_SP_TARGS
+    cmp #$FF
+    beq .mq_mk
+    inc a
+    sta.l !CV_SP_TARGS
+.mq_mk:
+    lda.l !CV_SP_SHK
+    inc a
+    sta.l !CV_SP_SHK
+    cmp #$02
+    bne .mq_bounty
+    lda.l !CV_SP_MULTI
+    cmp #$FF
+    beq .mq_bounty
+    inc a
+    sta.l !CV_SP_MULTI
+
+    ;; 2. Check if X (enemy slot addr) matches either tracked bounty slot
+.mq_bounty:
     rep #$30
     txa
     cmp.l !CV_BSLOTS
-    beq .hit0
+    beq .is_b0
     cmp.l !CV_BSLOTS+2
-    beq .hit1
-    tdc
-    cmp.l !CV_BSLOTS
-    beq .hit0
-    cmp.l !CV_BSLOTS+2
-    bne .mq_orig
-.hit1:
-    lda #$0000
-    sta.l !CV_BSLOTS+2
-    bra .inc_bkill
-.hit0:
-    lda #$0000
-    sta.l !CV_BSLOTS
-.inc_bkill:
+    beq .is_b1
+    bra .mq_orig
+.is_b0:
+    lda #$0000 : sta.l !CV_BSLOTS
+    bra .inc_bk
+.is_b1:
+    lda #$0000 : sta.l !CV_BSLOTS+2
+.inc_bk:
     sep #$20
     lda.l !CV_BKILL
     cmp #$FF
     beq .mq_orig
-    inc
+    inc a
     sta.l !CV_BKILL
 .mq_orig:
     sep #$30
-    pla                     ; restore 8-bit money table index
-    ldx $00C4               ; stock instruction at $83:FE33
-    jml $83FE36             ; continue stock $83:FE36
+    pla
+    ldx $00C4
+    jml $83FE36
 
-;; ---- Results screen bonus & rank ($80:D09E) ----
+;; ---- Results screen hook ($80:D09E) ----
 cv_results:
-    sep #$20
+    php : phb
+    phk : plb
+    sep #$30
     lda $AF
     cmp #$09
-    beq .r_ex
-    jmp .res_exit
-.r_ex:
+    beq +
+    jmp .ret
++
+    lda $B2
+    beq +
+    jmp .ret
++
     lda.l !CV_LEGIT
-    bne .r_go
-    jmp .res_exit           ; hold-SELECT skip -> stock base $20k only, no bonuses/rank
-.r_go:
-    phx : phy
+    bne +
+    jmp .ret
++
+
+    ;; ---- 0. Prorate base pay for Fleeing Convoy partial kills ----
+    rep #$20
+    lda #$0200
+    sta.l !CV_BASE_M
+    sep #$20
+    lda.l !CV_VAR
+    cmp #$01
+    bne .calc_bonuses
+    lda.l !CV_TRK_KILL
+    cmp #$03
+    bcs .calc_bonuses
+    cmp #$02
+    beq .base_2
+    ;; 1 truck killed: $6,000 ($0060) + 2,000 pts ($0020)
+    rep #$20
+    lda #$0060 : sta $0F06 : sta.l !CV_BASE_M
+    lda #$0020 : sta $0F04
+    bra .calc_bonuses
+.base_2:
+    ;; 2 trucks killed: $12,000 ($0120) + 3,000 pts ($0030)
+    rep #$20
+    lda #$0120 : sta $0F06 : sta.l !CV_BASE_M
+    lda #$0030 : sta $0F04
+
+.calc_bonuses:
+    ;; ---- 1. Time bonus ----
+    sep #$20
     lda #$00
-    sta.l !CV_TMP0          ; rank points (0..9)
-
-    ;; 1. Time bonus from frozen clock $14F3 (BCD seconds left)
-    rep #$20
-    lda #$0000
-    sta.l !CV_BTIME
-    sep #$20
-    lda.l $7E14F3
-    cmp #$28
-    bcc .t18
-    rep #$20
-    lda #$0060
-    sta.l !CV_BTIME
-    sep #$20
-    lda #$03
-    bra .t_add
-.t18:
-    cmp #$18
-    bcc .t08
-    rep #$20
-    lda #$0040
-    sta.l !CV_BTIME
-    sep #$20
-    lda #$02
-    bra .t_add
-.t08:
-    cmp #$08
-    bcc .t_done
-    rep #$20
-    lda #$0020
-    sta.l !CV_BTIME
-    sep #$20
-    lda #$01
-.t_add:
-    clc
-    adc.l !CV_TMP0
     sta.l !CV_TMP0
-.t_done:
+    lda.l $7E14F3
+    cmp #$25
+    bcs .t4
+    cmp #$18
+    bcs .t3
+    cmp #$10
+    bcs .t2
+    cmp #$05
+    bcs .t1
+    rep #$20 : lda #$0000 : sta.l !CV_BTIME : bra .do_hit
+.t4:
+    lda #$04 : sta.l !CV_TMP0
+    rep #$20 : lda #$0050 : sta.l !CV_BTIME : bra .do_hit
+.t3:
+    lda #$03 : sta.l !CV_TMP0
+    rep #$20 : lda #$0030 : sta.l !CV_BTIME : bra .do_hit
+.t2:
+    lda #$02 : sta.l !CV_TMP0
+    rep #$20 : lda #$0020 : sta.l !CV_BTIME : bra .do_hit
+.t1:
+    lda #$01 : sta.l !CV_TMP0
+    rep #$20 : lda #$0010 : sta.l !CV_BTIME
 
-    ;; 2. No-Hit bonus from !CV_HITS
-    rep #$20
-    lda #$0000
-    sta.l !CV_BHIT
+    ;; ---- 2. No-hit bonus ----
+.do_hit:
     sep #$20
     lda.l !CV_HITS
-    bne .h1
-    rep #$20
-    lda #$0040
-    sta.l !CV_BHIT
-    sep #$20
-    lda #$03
-    bra .h_add
-.h1:
+    beq .h0
     cmp #$01
-    bne .h_done
-    rep #$20
-    lda #$0020
-    sta.l !CV_BHIT
-    sep #$20
-    lda #$01
-.h_add:
-    clc
-    adc.l !CV_TMP0
-    sta.l !CV_TMP0
-.h_done:
+    beq .h1
+    rep #$20 : lda #$0000 : sta.l !CV_BHIT : bra .do_sp
+.h0:
+    lda.l !CV_TMP0 : clc : adc #$03 : sta.l !CV_TMP0
+    rep #$20 : lda #$0040 : sta.l !CV_BHIT : bra .do_sp
+.h1:
+    lda.l !CV_TMP0 : clc : adc #$01 : sta.l !CV_TMP0
+    rep #$20 : lda #$0010 : sta.l !CV_BHIT
 
-    ;; 3. Ordnance bonus from !CV_SP
-    rep #$20
-    lda #$0000
-    sta.l !CV_BSP
+    ;; ---- 3. Special-Mastery bonus (NO penalty for using specials!) ----
+.do_sp:
     sep #$20
-    lda.l !CV_SP
-    beq .sp_done
-    cmp #$03
-    bcc .sp1
-    rep #$20
-    lda #$0030
-    sta.l !CV_BSP
-    sep #$20
-    lda #$02
-    bra .sp_add
-.sp1:
-    rep #$20
-    lda #$0010
-    sta.l !CV_BSP
-    sep #$20
-    lda #$01
-.sp_add:
-    clc
-    adc.l !CV_TMP0
+    lda.l !CV_SP_TRK
+    clc : adc.l !CV_SP_MULTI
+    sta.l !CV_TMP1
+    lda.l !CV_SP_TARGS
+    cmp #$02
+    bcc .sp_cap
+    lda.l !CV_TMP1
+    inc a
+    sta.l !CV_TMP1
+.sp_cap:
+    lda.l !CV_TMP1
+    cmp #$04
+    bcc .sp_ok
+    lda #$03
+.sp_ok:
+    sta.l !CV_TMP1
+    clc : adc.l !CV_TMP0
     sta.l !CV_TMP0
-.sp_done:
-
-    ;; 4. Bounty-kill bonus from !CV_BKILL (+$1,000 each, cap 4; +1 rank pt if >=1)
+    lda.l !CV_TMP1
+    asl #4
     rep #$20
-    lda #$0000
-    sta.l !CV_BJET
+    and #$00FF
+    sta.l !CV_BSP
+
+    ;; ---- 4. Bounty-kill bonus ----
     sep #$20
     lda.l !CV_BKILL
-    beq .bj_done
+    cmp #$06
+    bcc .bk_ok
+    lda #$05
+.bk_ok:
+    sta.l !CV_TMP1
     cmp #$04
-    bcc .bj_ok
-    lda #$04
-.bj_ok:
-    asl #4
-    sta.l !CV_BJET
-    lda.l !CV_TMP0
-    inc
+    bcc .bk_pts
+    lda #$03
+.bk_pts:
+    clc : adc.l !CV_TMP0
     sta.l !CV_TMP0
-.bj_done:
+    lda.l !CV_TMP1
+    asl #4
+    rep #$20
+    and #$00FF
+    sta.l !CV_BJET
 
-    ;; Sum all 4 bonuses in 16-bit BCD -> !CV_BTOT, add to stock $0F06
+    ;; ---- 5. Sum BCD bonus -> !CV_BTOT, add to $0F06 and $0F04 ----
     rep #$20
     sed
     clc
@@ -858,100 +1345,114 @@ cv_results:
     clc
     adc $0F06
     sta $0F06
+    lda.l !CV_BTOT
+    beq .no_pts
+    clc
+    lda $0F04
+    adc #$0040
+    sta $0F04
+.no_pts:
     cld
 
-    ;; Compute rank from !CV_TMP0 (0..9 -> S/A/B/C/D = 0..4)
+    ;; ---- 6. Compute Rank (S=0 >=9, A=1 >=7, B=2 >=5, C=3 >=3, D=4 <3) ----
     sep #$20
     lda.l !CV_TMP0
-    cmp #7
+    cmp #9
     bcs .rk_s
-    cmp #5
+    cmp #7
     bcs .rk_a
-    cmp #3
+    cmp #5
     bcs .rk_b
-    cmp #1
+    cmp #3
     bcs .rk_c
-    lda #4
-    bra .rk_set
-.rk_s:
-    lda #0 : bra .rk_set
-.rk_a:
-    lda #1 : bra .rk_set
-.rk_b:
-    lda #2 : bra .rk_set
-.rk_c:
-    lda #3
-.rk_set:
+    lda #$04 : bra .rk_cap
+.rk_s: lda #$00 : bra .rk_cap
+.rk_a: lda #$01 : bra .rk_cap
+.rk_b: lda #$02 : bra .rk_cap
+.rk_c: lda #$03
+
+.rk_cap:
+    ;; Enforce Fleeing Convoy partial-kill rank caps: 2 trucks -> max C (3), 1 truck -> max D (4)
+    sta.l !CV_RANK
+    lda.l !CV_VAR
+    cmp #$01
+    bne .draw
+    lda.l !CV_TRK_KILL
+    cmp #$03
+    bcs .draw
+    cmp #$02
+    beq .cap_c
+    lda #$04
+    sta.l !CV_RANK
+    bra .draw
+.cap_c:
+    lda.l !CV_RANK
+    cmp #$03
+    bcs .draw
+    lda #$03
     sta.l !CV_RANK
 
-    ;; Add score bonus by rank (S=+$50..D=+$10 BCD)
-    lda #5
-    sec
-    sbc.l !CV_RANK
-    asl #4
-    rep #$20
-    and #$00FF
-    sed
-    clc
-    adc $0F04
-    sta $0F04
-    cld
+.draw:
+    jsr cv_draw_rank
 
-    jsr cv_draw_results_ui
-
-    sep #$30
-    ply : plx
-.res_exit:
+.ret:
+    plb : plp
     sep #$20
     ldy #$08
     rtl
 
-;; ---- Queue "CONVOY RANK X" and "BONUS $XX000" into $0400 BG3 DMA buffer ----
-cv_rank_chars:
-    db $53, $41, $42, $43, $44   ; S, A, B, C, D
+;; ---- Draw "CONVOY RANK <S-D>" + "BONUS $XX000" on results screen ----
+cv_txt_rank:
+    db "CONVOY RANK "
+cv_txt_bonus:
+    db "BONUS $"
+cv_rank_chr:
+    db "SABCD"
+cv_rank_atr:
+    db $24, $28, $28, $20, $20
 
-cv_lbl_rank:
-    db $43, $4F, $4E, $56, $4F, $59, $20, $52, $41, $4E, $4B, $20  ; "CONVOY RANK "
-
-cv_lbl_bonus:
-    db $42, $4F, $4E, $55, $53, $20, $24   ; "BONUS $"
-
-cv_draw_results_ui:
-    phb
+cv_draw_rank:
     sep #$30
-    lda #$A0
-    pha
-    plb                     ; DB = $A0 so absolute,y reads ROM tables in bank $A0
+    phb
+    phk : plb
     ldx $6E
-    ;; Line 1: VRAM $4EA9 (row 21, col 9), 13 tiles (26 bytes), pal $21
+    cpx #$D0
+    bcc .ok
+    plb
+    rts
+.ok:
+    ;; Packet 1: "CONVOY RANK X" (13 chars = 26 bytes) at VRAM $5A29 (row 17, col 9)
     lda #$80 : sta $0400,x : inx
     lda #$A9 : sta $0400,x : inx
     lda #$4E : sta $0400,x : inx
     lda #26  : sta $0400,x : inx
     ldy #$00
 .l1:
-    lda cv_lbl_rank,y
+    lda.w cv_txt_rank,y
     sta $0400,x : inx
-    lda #$24 : sta $0400,x : inx
+    lda #$20
+    sta $0400,x : inx
     iny
     cpy #12
     bne .l1
     lda.l !CV_RANK
     tay
-    lda cv_rank_chars,y
+    lda.w cv_rank_chr,y
     sta $0400,x : inx
-    lda #$24 : sta $0400,x : inx
+    lda.w cv_rank_atr,y
+    sta $0400,x : inx
 
-    ;; Line 2: VRAM $4EE9 (row 23, col 9), 12 tiles (24 bytes), pal $25: "BONUS $XX000"
+    ;; Packet 2: "BONUS $XX000" (12 chars = 24 bytes) at VRAM $5A6A (row 19, col 10)
     lda #$80 : sta $0400,x : inx
     lda #$E9 : sta $0400,x : inx
     lda #$4E : sta $0400,x : inx
     lda #24  : sta $0400,x : inx
     ldy #$00
 .l2:
-    lda cv_lbl_bonus,y
+    lda.w cv_txt_bonus,y
     sta $0400,x : inx
-    lda #$28 : sta $0400,x : inx
+    lda #$28
+    sta $0400,x : inx
     iny
     cpy #7
     bne .l2
@@ -972,18 +1473,44 @@ cv_draw_results_ui:
     plb
     rts
 
-;; ---- Legit cargo-kill decrement ($84:C793): marks !CV_LEGIT=1 when 3rd truck dies ----
+;; ---- Legit cargo-kill decrement ($84:C793) ----
 cv_cargo_dec:
     sep #$20
+    pha
+    lda.l !CV_TRK_KILL
+    inc a
+    sta.l !CV_TRK_KILL
+    lda.l !CV_SP_WIN
+    beq .no_sp
+    lda.l !CV_SP_TRK
+    inc a
+    sta.l !CV_SP_TRK
+    lda.l !CV_SP_TARGS
+    cmp #$FF
+    beq .sp_mk
+    inc a
+    sta.l !CV_SP_TARGS
+.sp_mk:
+    lda.l !CV_SP_SHK
+    inc a
+    sta.l !CV_SP_SHK
+    cmp #$02
+    bne .no_sp
+    lda.l !CV_SP_MULTI
+    cmp #$FF
+    beq .no_sp
+    inc a
+    sta.l !CV_SP_MULTI
+.no_sp:
+    pla
     dec $14F0
     bne .not_zero
     pha
     lda #$01
     sta.l !CV_LEGIT
     pla
-    lda #$00                ; ensure Z=1 for following BNE $C7AF
+    lda #$00
 .not_zero:
     rtl
 
 print "convoy: bankA0 $A0:8000-", hex(pc())
-

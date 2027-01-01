@@ -56,11 +56,11 @@ local function vtext(addr, n)
   return s
 end
 local SAKI_WANT = {
-  [0] = "SAKI! HIT THE CANYON CONVOY.",
-  [1] = "SAKI! CUT OFF FLEEING TRUCKS",
-  [2] = "SAKI! NIGHT RAID. STAY SHARP",
-  [3] = "SAKI! GUNSHIP ESCORT. HIGH! ",
-  [4] = "SAKI! AIR CONVOY. INTERCEPT!",
+  [0] = "Supply trucks. Burn them.   ",
+  [1] = "They will run. Cut them off ",
+  [2] = "Night op. Fly by instinct.  ",
+  [3] = "Gunship escort. Kill it.    ",
+  [4] = "Air convoy. Intercept.      ",
 }
 
 local function forceSeed(s)
@@ -470,16 +470,16 @@ run(function()
         shot("convoy_escort_saki")
         shotSaki = true
       end
-      if (not recClip or f >= 160) and sawSaki and sawEscort and escMaxX > escMinX and f >= 100 then break end
+      if (not recClip or f >= 200) and sawSaki and sawEscort and escMaxX > escMinX and f >= 100 then break end
       if rd(CV.ESC_INIT) == 2 and (rd(0x1740) & 0x80) ~= 0 then
         sawEscort = true
         local ex = rd16(0x1751)
         if ex < escMinX then escMinX = ex end
         if ex > escMaxX then escMaxX = ex end
-        if recClip and f >= 40 and f < 160 and (f % 2 == 0) then
+        if recClip and f >= 40 and f < 200 and (f % 2 == 0) then
           shot(string.format("clip_%03d", (f - 40) // 2))
         end
-        if not shotEscort and f == 130 then
+        if not shotEscort and f == 190 then
           shot("convoy_escort_gunship")
           shotEscort = true
         end
@@ -618,7 +618,9 @@ run(function()
     bootToNode(10)
     check("escort_low: variant == 3", rd(CV.VAR) == 3)
     check("escort_low: forced seed", rd16(CV.SEED) == 0x2718, string.format("seed=%04x", rd16(CV.SEED)))
-    -- Leave the gunship alive, drag the clock down, and take hits so the rank falls.
+    -- Fire only when aligned with a truck. Low clock and hits make the rank fall.
+    local gunMinY, gunMaxY, gunMinHp = 999, -1, 16
+    local aimedFrames = 0
     for f = 1, 1800 do
       if rd(0xAB) ~= 0 or rd(0xA8) ~= 0x88 then break end
       wr(0x14F3, 0x03)
@@ -638,16 +640,28 @@ run(function()
           end
         end
       end
-      if not found then held = {y = (f % 2 == 0)} end
+      if not found then held = {} else aimedFrames = aimedFrames + 1 end
       step()
+      if rd(CV.ESC_INIT) == 2 and rd(CV.ESC_KILL) == 0 then
+        local gy = rd16(0x1754)
+        if gy < gunMinY then gunMinY = gy end
+        if gy > gunMaxY then gunMaxY = gy end
+        if rd(0x1748) < gunMinHp then gunMinHp = rd(0x1748) end
+      end
     end
-    log("escort_low gunship kill flag=" .. rd(CV.ESC_KILL))
+    check("escort_low: fired at trucks", aimedFrames > 0, "frames=" .. aimedFrames)
+    check("escort_low: gunship survived truck-only fire", rd(CV.ESC_INIT) == 2 and rd(CV.ESC_KILL) == 0
+      and (rd(0x1740) & 0x80) ~= 0 and rd(0x1741) == 0x64 and rd(0x1742) == 0xC7)
+    check("escort_low: gunship took no damage", gunMinHp == 16 and rd(0x1748) == 16, "minhp=" .. gunMinHp)
+    check("escort_low: gunship patrolled upper lane", gunMaxY > gunMinY and gunMinY >= 44 and gunMaxY <= 84,
+      string.format("minY=%d maxY=%d", gunMinY, gunMaxY))
     check("escort_low: mission cleared", rd(0xAB) == 0x88 and rd(0xB2) == 0 and rd(CV.LEGIT) == 1)
     held = {}
     local ok = waitUntil(function() return resBonusMon ~= nil end, 1500)
     check("escort_low: results screen reached", ok)
     local ok2 = waitUntil(function() return rd(0xA8) ~= 0x88 end, 3000)
     check("escort_low: stage ended after results", ok2)
+    check("escort_low: no escort bonus", rd16(CV.BESC) == 0, string.format("besc=%04x", rd16(CV.BESC)))
     check("escort_low: low rank (C or D)", rd(CV.RANK) >= 3 and rd(CV.RANK) <= 4, "rk=" .. rd(CV.RANK))
     log(string.format("ESCORT_LOW rank=%d besc=%04x btot=%04x", rd(CV.RANK), rd16(CV.BESC), rd16(CV.BTOT)))
 
@@ -686,6 +700,30 @@ run(function()
     check("air_low: stage ended after results", ok2)
     check("air_low: low rank (C or D)", rd(CV.RANK) >= 3 and rd(CV.RANK) <= 4, "rk=" .. rd(CV.RANK))
     log(string.format("AIR_LOW rank=%d btot=%04x", rd(CV.RANK), rd16(CV.BTOT)))
+
+  elseif CASE:match("^saki_callout_[0-4]$") then
+    local names = {[0]="canyon",[1]="fleeing",[2]="night",[3]="escort",[4]="air"}
+    for v = tonumber(CASE:sub(-1)), tonumber(CASE:sub(-1)) do
+      forceSeed(0x3141)
+      forceVariant(v)
+      local booted = bootToNode(10)
+      local tag = "saki_callouts: " .. names[v]
+      check(tag .. " variant", booted and rd(CV.VAR) == v, "var=" .. rd(CV.VAR))
+      local captured, txt = false, ""
+      for f = 1, 300 do
+        held = {}
+        step()
+        if not captured and rd(CV.SAKI_ST) == 1 and rd16(CV.FRAME) >= 120 then
+          txt = vtext(0x4E42, 28)
+          shot("callout_" .. v .. "_" .. names[v])
+          captured = true
+        end
+        if rd(CV.SAKI_ST) == 2 then step(3) break end
+      end
+      check(tag .. " text", captured and txt == SAKI_WANT[v], txt)
+      check(tag .. " is spoken without a shouted prefix", #txt == 28 and txt:sub(1,4) ~= "SAKI", txt)
+      check(tag .. " cleared", rd(CV.SAKI_ST) == 2 and vtext(0x4E42,28) == string.rep(" ",28), vtext(0x4E42,28))
+    end
 
   elseif CASE == "pass_variants" then
     -- Live passability: several forced seeds, Escort (3) and Air (4).

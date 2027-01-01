@@ -67,6 +67,10 @@ for c in rank_s rank_a rank_b rank_c rank_d special_mastery bounty pillar_seq pa
 done
 job N/convoy-rank_s build/un-squadron-fastrom-opt.sfc test/convoy.lua UNS_CASE=rank_s UNS_NORUMBLE=1
 job N/convoy-bounty build/un-squadron-fastrom-opt.sfc test/convoy.lua UNS_CASE=bounty UNS_NORUMBLE=1
+# Saki pre-mission callouts, each from a fresh power-on
+for v in 0 1 2 3 4; do
+  job G/convoy-saki_callout_$v $G test/convoy.lua UNS_CASE=saki_callout_$v
+done
 wait
 rc=0
 for d in $(find "$OUT" -mindepth 2 -maxdepth 2 -type d | sort); do

@@ -1595,11 +1595,11 @@ cv_sin16:
 
 ;; 28-char Saki pre-mission radio callouts (5 variants, 28 bytes each = 140 bytes)
 cv_saki_lines:
-    db "SAKI! HIT THE CANYON CONVOY."  ; 0: Canyon Run
-    db "SAKI! CUT OFF FLEEING TRUCKS"  ; 1: Fleeing Convoy
-    db "SAKI! NIGHT RAID. STAY SHARP"  ; 2: Night Raid
-    db "SAKI! GUNSHIP ESCORT. HIGH! "  ; 3: Escorted Convoy
-    db "SAKI! AIR CONVOY. INTERCEPT!"  ; 4: Air Convoy
+    db "Supply trucks. Burn them.   "  ; 0: Canyon Run
+    db "They will run. Cut them off "  ; 1: Fleeing Convoy
+    db "Night op. Fly by instinct.  "  ; 2: Night Raid
+    db "Gunship escort. Kill it.    "  ; 3: Escorted Convoy
+    db "Air convoy. Intercept.      "  ; 4: Air Convoy
 
 cv_saki_offs:
     db 0, 28, 56, 84, 112
@@ -1726,7 +1726,7 @@ cv_escort_tick:
     lda #$F7 : sta.l $7E1741
     lda #$CC : sta.l $7E1742
     lda #$02 : sta.l $7E1743
-    lda #76  : sta.l $7E1754
+    lda #64  : sta.l $7E1754
     lda #$00 : sta.l $7E1755
     lda #$00 : sta.l $7E1770
     lda #$01 : sta.l !CV_ESC_INIT
@@ -1758,7 +1758,8 @@ cv_escort_tick:
     cmp #$64
     bne .esc_killed
 
-    ;; Smooth figure-8 hover patrol: X = 184 + sin(frame>>3), Y = 76 + sin(frame>>2)*2
+    ;; Upper-lane figure-8 patrol: X = 184 + sin(frame>>3), Y = 64 + sin(frame>>2)
+    ;; Keep the gunship above the starting (Y=112) and truck firing lanes.
     rep #$20
     lda.l !CV_FRAME
     lsr #3
@@ -1787,8 +1788,7 @@ cv_escort_tick:
     beq .yp
     ora #$FF00
 .yp:
-    asl a
-    clc : adc #$004C
+    clc : adc #$0040
     sta.l $7E1754
     sep #$30
     rts

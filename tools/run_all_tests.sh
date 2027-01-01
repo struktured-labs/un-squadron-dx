@@ -56,12 +56,12 @@ job G/mccoy-danger      $G test/mccoy.lua UNS_EXIT=danger
 job G/mccoy-mtomcat     $G test/mccoy.lua UNS_EXIT=mtomcat
 job N/mccoy-danger      build/un-squadron-fastrom-opt.sfc test/mccoy.lua UNS_EXIT=danger
 # Commander Saki post-mission debriefing (asm/debrief.asm): letter grades S-D, pilot/plane/stage & McCoy shop modifiers
-for c in natural grade_s_tomcat_heavy grade_a_shin_std grade_b_greg_sell grade_c_convoy_lean grade_d_mickey_danger; do
+for c in natural grade_s_tomcat_heavy grade_a_shin_std grade_b_greg_sell grade_c_convoy_lean grade_d_mickey_danger convoy_escort_s convoy_air_s convoy_flee_c; do
   job R/debrief-$c $R test/debrief.lua UNS_CASE=$c
   job G/debrief-$c $G test/debrief.lua UNS_CASE=$c
 done
 job N/debrief-grade_s_tomcat_heavy build/un-squadron-fastrom-opt.sfc test/debrief.lua UNS_CASE=grade_s_tomcat_heavy UNS_NORUMBLE=1
-for c in rank_s rank_a rank_b rank_c rank_d special_mastery bounty pillar_seq passability flee_2trucks flee_1truck flee_0trucks night_raid; do
+for c in rank_s rank_a rank_b rank_c rank_d special_mastery bounty pillar_seq passability flee_2trucks flee_1truck flee_0trucks night_raid escort_kill escort_low air_convoy air_low pass_variants; do
   job R/convoy-$c $R test/convoy.lua UNS_CASE=$c
   job G/convoy-$c $G test/convoy.lua UNS_CASE=$c
 done

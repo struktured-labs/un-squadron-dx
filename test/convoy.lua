@@ -30,6 +30,7 @@ local CV = {
   SP_MULTI = 0x0F98C, SP_TARGS = 0x0F98D, SP_SHK = 0x0F98E,
   TRK_KILL = 0x0F98F, TRK_ESC = 0x0F990, TRK_SEEN = 0x0F991,
   NIGHT_AP = 0x0F992, PCOUNT = 0x0F993, PINFO = 0x0F994, BGMAP = 0x0F9B0,
+  ESC_INIT = 0x0F9F0, ESC_KILL = 0x0F9F1, AIR_INIT = 0x0F9F2, BESC = 0x0F9F3, SAKI_ST = 0x0F9F5,
 }
 
 local function rd16(a) return rd(a) + 256 * rd(a + 1) end
@@ -48,6 +49,19 @@ hookBoth(0x00, 0xD0C3, function()
     resBonusMon = rd16(0x0F06)
   end
 end)
+
+local function vtext(addr, n)
+  local s = ""
+  for i = 0, n - 1 do s = s .. string.char(emu.read((addr + i) * 2, emu.memType.snesVideoRam)) end
+  return s
+end
+local SAKI_WANT = {
+  [0] = "SAKI! HIT THE CANYON CONVOY.",
+  [1] = "SAKI! CUT OFF FLEEING TRUCKS",
+  [2] = "SAKI! NIGHT RAID. STAY SHARP",
+  [3] = "SAKI! GUNSHIP ESCORT. HIGH! ",
+  [4] = "SAKI! AIR CONVOY. INTERCEPT!",
+}
 
 local function forceSeed(s)
   wr(CV.FORCE, 0xA5)
@@ -121,7 +135,7 @@ local function runRankCase(targetClockSec, hits, spTrk, spMulti, spTargs, bkills
   forceSeed(0x1337)
   forceVariant(0) -- Canyon Run
   bootToNode(10)
-  check("sig/ver ok", rd(CV.SIG) == 0xC5 and rd(CV.VER) == 0x02)
+  check("sig/ver ok", rd(CV.SIG) == 0xC5 and rd(CV.VER) == 0x03)
   check("forced seed & var", rd16(CV.SEED) == 0x1337 and rd(CV.VAR) == 0)
   for f = 1, 1800 do
     if rd(0xAB) ~= 0 or rd(0xA8) ~= 0x88 then break end
@@ -354,16 +368,15 @@ run(function()
     bootToNode(10)
     verifyPillarsLive("live_0007")
     -- 2. Exhaustive 64-seed sweep of the exact PRNG + variant weighting + slalom constraints
-    local earlyVar = {[0]=0, [1]=0, [2]=0}
-    local lateVar = {[0]=0, [1]=0, [2]=0}
+    local earlyVar = {[0]=0, [1]=0, [2]=0, [3]=0, [4]=0}
+    local lateVar = {[0]=0, [1]=0, [2]=0, [3]=0, [4]=0}
     local seenPCount = {[2]=0, [3]=0}
     local seenStyles = {}
     for s = 1, 64 do
-      -- Early ($AE=1) variant roll
       local r = xs16(s)
       local rv = r & 7
       local ve = (rv < 4) and 0 or ((rv < 7) and 1 or 2)
-      local vl = (rv < 2) and 0 or ((rv < 5) and 1 or 2)
+      local vl = (rv == 0) and 0 or ((rv == 1) and 1 or ((rv < 4) and 2 or ((rv < 6) and 3 or 4)))
       earlyVar[ve] = earlyVar[ve] + 1
       lateVar[vl] = lateVar[vl] + 1
       -- Advance 18 bounty calls
@@ -381,8 +394,10 @@ run(function()
     log(string.format("SWEEP64 early=%d/%d/%d late=%d/%d/%d pcount2=%d pcount3=%d styles=%d/12",
       earlyVar[0], earlyVar[1], earlyVar[2], lateVar[0], lateVar[1], lateVar[2],
       seenPCount[2], seenPCount[3], nStyles))
+    check("passability: early has 0% Escort/Air", earlyVar[3] == 0 and earlyVar[4] == 0)
     check("passability: early favors Canyon+Fleeing over Night", earlyVar[0] + earlyVar[1] > earlyVar[2] * 3)
-    check("passability: late raises Night Raid share", lateVar[2] > earlyVar[2])
+    check("passability: late includes all 5 variants (Canyon/Flee/Night/Escort/Air)",
+      lateVar[0] > 0 and lateVar[1] > 0 and lateVar[2] > 0 and lateVar[3] > 0 and lateVar[4] > 0)
     check("passability: both 2-pillar and 3-pillar sequences generated", seenPCount[2] > 0 and seenPCount[3] > 0)
     check("passability: all 12 pillar archetypes covered across 64 seeds", nStyles == 12, "covered=" .. nStyles)
   elseif CASE == "flee_2trucks" then
@@ -435,6 +450,268 @@ run(function()
     end
     check("night_raid: captured night canyon & gold bounty screenshots", gotNight and gotGold,
       string.format("night=%s gold=%s", tostring(gotNight), tostring(gotGold)))
+
+  elseif CASE == "escort_kill" then
+    forceSeed(0x3141)
+    forceVariant(3) -- Escorted Convoy
+    bootToNode(10)
+    check("escort: variant == 3", rd(CV.VAR) == 3)
+    local sawSaki, sawEscort, shotEscort, shotSaki = false, false, false, false
+    local recClip = os.getenv("UNS_CLIP") == "1"
+    local escMinX, escMaxX = 999, -1
+    -- Phase A: wait for Saki callout + gunship spawn & patrol motion, record short clip
+    local sakiTxt = ""
+    for f = 1, 260 do
+      held = {}
+      step()
+      if rd(CV.SAKI_ST) == 1 then sawSaki = true end
+      if not shotSaki and rd(CV.SAKI_ST) == 1 and f >= 25 then
+        sakiTxt = vtext(0x4E42, 28)
+        shot("convoy_escort_saki")
+        shotSaki = true
+      end
+      if (not recClip or f >= 160) and sawSaki and sawEscort and escMaxX > escMinX and f >= 100 then break end
+      if rd(CV.ESC_INIT) == 2 and (rd(0x1740) & 0x80) ~= 0 then
+        sawEscort = true
+        local ex = rd16(0x1751)
+        if ex < escMinX then escMinX = ex end
+        if ex > escMaxX then escMaxX = ex end
+        if recClip and f >= 40 and f < 160 and (f % 2 == 0) then
+          shot(string.format("clip_%03d", (f - 40) // 2))
+        end
+        if not shotEscort and f == 130 then
+          shot("convoy_escort_gunship")
+          shotEscort = true
+        end
+      end
+    end
+    check("escort: Saki pre-mission callout shown", sawSaki, "st=" .. rd(CV.SAKI_ST))
+    check("escort: Saki callout names Gunship Escort", sakiTxt == SAKI_WANT[3], sakiTxt)
+    check("escort: forced seed", rd16(CV.SEED) == 0x3141, string.format("seed=%04x", rd16(CV.SEED)))
+    check("escort: gunship spawned ($15C0, pal $2A)", sawEscort and rd(0x1767) == 0x2A, string.format("pal=%02x", rd(0x1767)))
+    check("escort: gunship patrolling (X moved)", escMaxX > escMinX, string.format("minX=%d maxX=%d", escMinX, escMaxX))
+
+    -- Phase B: shoot down the 16-HP gunship and all 3 trucks within the 43s clock!
+    for f = 1, 1800 do
+      if rd(0xAB) ~= 0 or rd(0xA8) ~= 0x88 then break end
+      if rd(CV.ESC_KILL) == 0 and (rd(0x1740) & 0x80) ~= 0 and rd(0x1741) == 0x64 then
+        local ex = rd16(0x1751)
+        local ey = rd16(0x1754)
+        wr(0x1011, math.max(16, ex - 36)) wr(0x1012, 0)
+        wr(0x1014, ey) wr(0x1015, 0)
+        held = {y = (f % 2 == 0)}
+      else
+        local found = false
+        for ti = 0, 2 do
+          local trk = 0x1500 + ti * 0x40
+          if (rd(trk) & 0x80) ~= 0 and rd(trk + 1) == 0x64 and rd(trk + 2) == 0xC7 then
+            local tx = rd16(trk + 0x11)
+            if tx >= 32 and tx <= 220 then
+              wr(trk + 8, 1)
+              wr(0x1011, math.max(16, tx - 28)) wr(0x1012, 0)
+              wr(0x1014, rd(trk + 0x14)) wr(0x1015, 0)
+              held = {y = (f % 2 == 0)}
+              found = true
+              break
+            end
+          end
+        end
+        if not found then held = {y = (f % 2 == 0)} end
+      end
+      step()
+    end
+    check("escort: gunship destroyed (!CV_ESC_KILL == 1)", rd(CV.ESC_KILL) == 1)
+    check("escort: mission cleared within 43s clock", rd(0xAB) == 0x88 and rd(0xB2) == 0 and rd(CV.LEGIT) == 1)
+    held = {}
+    local m0 = money()
+    for a = 0xDD, 0xE7 do wr(a, 0) end
+    local ok = waitUntil(function() return resBonusMon ~= nil end, 1500)
+    check("escort: results screen reached", ok)
+    step(8)
+    shot("convoy_escort_results")
+    local ok2 = waitUntil(function() return rd(0xA8) ~= 0x88 end, 3000)
+    check("escort: stage ended after results", ok2)
+    check("escort: $3,000 escort bonus credited (!CV_BESC == $0030)", rd16(CV.BESC) == 0x0030, string.format("besc=%04x", rd16(CV.BESC)))
+    check("escort: high rank achieved (S or A, gunship +2 pts)", rd(CV.RANK) <= 1, "rk=" .. rd(CV.RANK))
+    check("escort: Saki callout cleared after display", rd(CV.SAKI_ST) == 2, "st=" .. rd(CV.SAKI_ST))
+    log(string.format("ESCORT rank=%d besc=%04x btot=%04x dm=%d", rd(CV.RANK), rd16(CV.BESC), rd16(CV.BTOT), money() - m0))
+
+  elseif CASE == "air_convoy" then
+    forceSeed(0x5926)
+    forceVariant(4) -- Air Convoy
+    bootToNode(10)
+    check("air: variant == 4", rd(CV.VAR) == 4)
+    -- Verify ground pillars were lowered (all slots topRow >= 20 -> >=160px open sky)
+    local pc = rd(CV.PCOUNT)
+    for i = 0, pc - 1 do
+      local top = rd(CV.PINFO + i * 8 + 3)
+      check(string.format("air: pillar[%d] lowered (top>=20)", i), top >= 20, "top=" .. top)
+    end
+    local sawSaki, shotSaki, shotAir = false, false, false
+    local recClip = os.getenv("UNS_CLIP") == "1"
+    local sakiTxt = ""
+    for f = 1, 260 do
+      held = {}
+      step()
+      if rd(CV.SAKI_ST) == 1 then sawSaki = true end
+      if not shotSaki and rd(CV.SAKI_ST) == 1 and f >= 25 then
+        sakiTxt = vtext(0x4E42, 28)
+        shot("convoy_air_saki")
+        shotSaki = true
+      end
+      if (not recClip or f >= 150) and sawSaki and shotAir and f >= 130 then break end
+      if recClip and f >= 30 and f < 150 and (f % 2 == 0) then
+        shot(string.format("clip_%03d", (f - 30) // 2))
+      end
+      if not shotAir and f == 130 then
+        shot("convoy_air_formation")
+        shotAir = true
+      end
+    end
+    check("air: Saki pre-mission callout shown", sawSaki, string.format("saw=%s st=%d", tostring(sawSaki), rd(CV.SAKI_ST)))
+    check("air: Saki callout names Air Convoy", sakiTxt == SAKI_WANT[4], sakiTxt)
+    check("air: forced seed", rd16(CV.SEED) == 0x5926, string.format("seed=%04x", rd16(CV.SEED)))
+    check("air: AIR_INIT == 1 and ground turrets despawned", rd(CV.AIR_INIT) == 2 and rd(0x16C0) == 0 and rd(0x1700) == 0)
+    -- Verify all 3 transports are airborne (Y < 150) with teal transport palette ($26)
+    for ti = 0, 2 do
+      local trk = 0x1500 + ti * 0x40
+      local ty = rd16(trk + 0x14)
+      check(string.format("air: transport[%d] airborne (Y=%d<150) pal=$26", ti, ty),
+        ty >= 32 and ty <= 150 and rd(trk + 0x27) == 0x26,
+        string.format("y=%d pal=%02x", ty, rd(trk + 0x27)))
+    end
+    -- Shoot down all 3 airborne transports within the 43s clock!
+    for f = 1, 1800 do
+      if rd(0xAB) ~= 0 or rd(0xA8) ~= 0x88 then break end
+      local found = false
+      for ti = 0, 2 do
+        local trk = 0x1500 + ti * 0x40
+        if (rd(trk) & 0x80) ~= 0 and rd(trk + 1) == 0x64 and rd(trk + 2) == 0xC7 then
+          local tx = rd16(trk + 0x11)
+          local ty = rd16(trk + 0x14)
+          wr(0x1011, math.max(16, tx - 36)) wr(0x1012, 0)
+          wr(0x1014, ty) wr(0x1015, 0)
+          held = {y = (f % 2 == 0)}
+          found = true
+          break
+        end
+      end
+      if not found then held = {} end
+      step()
+    end
+    check("air: mission cleared within 43s clock", rd(0xAB) == 0x88 and rd(0xB2) == 0 and rd(CV.LEGIT) == 1)
+    held = {}
+    local m0 = money()
+    for a = 0xDD, 0xE7 do wr(a, 0) end
+    local ok = waitUntil(function() return resBonusMon ~= nil end, 1500)
+    check("air: results screen reached", ok)
+    local ok2 = waitUntil(function() return rd(0xA8) ~= 0x88 end, 3000)
+    check("air: stage ended after results", ok2)
+    log(string.format("AIR rank=%d btot=%04x dm=%d", rd(CV.RANK), rd16(CV.BTOT), money() - m0))
+    check("air: scored payout paid (>= $20k)", money() - m0 >= 200)
+    check("air: Saki callout cleared after display", rd(CV.SAKI_ST) == 2, "st=" .. rd(CV.SAKI_ST))
+    log(string.format("AIR rank check rk=%d", rd(CV.RANK)))
+
+  elseif CASE == "escort_low" then
+    forceSeed(0x2718)
+    forceVariant(3)
+    bootToNode(10)
+    check("escort_low: variant == 3", rd(CV.VAR) == 3)
+    check("escort_low: forced seed", rd16(CV.SEED) == 0x2718, string.format("seed=%04x", rd16(CV.SEED)))
+    -- Leave the gunship alive, drag the clock down, and take hits so the rank falls.
+    for f = 1, 1800 do
+      if rd(0xAB) ~= 0 or rd(0xA8) ~= 0x88 then break end
+      wr(0x14F3, 0x03)
+      wr(CV.HITS, 2)
+      local found = false
+      for ti = 0, 2 do
+        local trk = 0x1500 + ti * 0x40
+        if (rd(trk) & 0x80) ~= 0 and rd(trk + 1) == 0x64 and rd(trk + 2) == 0xC7 then
+          local tx = rd16(trk + 0x11)
+          if tx >= 32 and tx <= 220 then
+            wr(trk + 8, 1)
+            wr(0x1011, math.max(16, tx - 28)) wr(0x1012, 0)
+            wr(0x1014, rd(trk + 0x14)) wr(0x1015, 0)
+            held = {y = (f % 2 == 0)}
+            found = true
+            break
+          end
+        end
+      end
+      if not found then held = {y = (f % 2 == 0)} end
+      step()
+    end
+    log("escort_low gunship kill flag=" .. rd(CV.ESC_KILL))
+    check("escort_low: mission cleared", rd(0xAB) == 0x88 and rd(0xB2) == 0 and rd(CV.LEGIT) == 1)
+    held = {}
+    local ok = waitUntil(function() return resBonusMon ~= nil end, 1500)
+    check("escort_low: results screen reached", ok)
+    local ok2 = waitUntil(function() return rd(0xA8) ~= 0x88 end, 3000)
+    check("escort_low: stage ended after results", ok2)
+    check("escort_low: low rank (C or D)", rd(CV.RANK) >= 3 and rd(CV.RANK) <= 4, "rk=" .. rd(CV.RANK))
+    log(string.format("ESCORT_LOW rank=%d besc=%04x btot=%04x", rd(CV.RANK), rd16(CV.BESC), rd16(CV.BTOT)))
+
+  elseif CASE == "air_low" then
+    forceSeed(0x4242)
+    forceVariant(4)
+    bootToNode(10)
+    check("air_low: variant == 4", rd(CV.VAR) == 4)
+    check("air_low: forced seed", rd16(CV.SEED) == 0x4242, string.format("seed=%04x", rd16(CV.SEED)))
+    step(20)
+    for f = 1, 1800 do
+      if rd(0xAB) ~= 0 or rd(0xA8) ~= 0x88 then break end
+      wr(0x14F3, 0x03)
+      wr(CV.HITS, 2)
+      local found = false
+      for ti = 0, 2 do
+        local trk = 0x1500 + ti * 0x40
+        if (rd(trk) & 0x80) ~= 0 and rd(trk + 1) == 0x64 and rd(trk + 2) == 0xC7 then
+          local tx = rd16(trk + 0x11)
+          local ty = rd16(trk + 0x14)
+          wr(0x1011, math.max(16, tx - 36)) wr(0x1012, 0)
+          wr(0x1014, ty) wr(0x1015, 0)
+          held = {y = (f % 2 == 0)}
+          found = true
+          break
+        end
+      end
+      if not found then held = {} end
+      step()
+    end
+    check("air_low: mission cleared", rd(0xAB) == 0x88 and rd(0xB2) == 0 and rd(CV.LEGIT) == 1)
+    held = {}
+    local ok = waitUntil(function() return resBonusMon ~= nil end, 1500)
+    check("air_low: results screen reached", ok)
+    local ok2 = waitUntil(function() return rd(0xA8) ~= 0x88 end, 3000)
+    check("air_low: stage ended after results", ok2)
+    check("air_low: low rank (C or D)", rd(CV.RANK) >= 3 and rd(CV.RANK) <= 4, "rk=" .. rd(CV.RANK))
+    log(string.format("AIR_LOW rank=%d btot=%04x", rd(CV.RANK), rd16(CV.BTOT)))
+
+  elseif CASE == "pass_variants" then
+    -- Live passability: several forced seeds, Escort (3) and Air (4).
+    local seeds = {0x0007, 0x00A5, 0x1234, 0x3141, 0x5926, 0xBEEF, 0x2718, 0x4242}
+    local first = true
+    for _, v in ipairs({3, 4}) do
+      for _, s in ipairs(seeds) do
+        if not first then emu.reset() step(4) end
+        first = false
+        forceSeed(s)
+        forceVariant(v)
+        local booted = bootToNode(10)
+        local tag = string.format("pass v%d seed %04X", v, s)
+        check(tag .. ": booted", booted)
+        check(tag .. ": variant", rd(CV.VAR) == v, "var=" .. rd(CV.VAR))
+        check(tag .. ": seed", rd16(CV.SEED) == s, string.format("seed=%04x", rd16(CV.SEED)))
+        if v == 4 then
+          local pc = rd(CV.PCOUNT)
+          for i = 0, pc - 1 do
+            local top = rd(CV.PINFO + i * 8 + 3)
+            check(string.format("%s: pillar[%d] lowered (top>=20)", tag, i), top >= 20, "top=" .. top)
+          end
+        end
+        verifyPillarsLive(tag)
+      end
+    end
   end
   log("DONE fails=" .. tostring(fails or 0))
 end)

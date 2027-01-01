@@ -22,6 +22,9 @@ local CASES = {
   grade_b_greg_sell    = {2, "B", "Objective met.", "Heavy war, Greg.", "Selling back to McCoy", 2, 0, 0x08, 0x00, 0x01, 4, 0x00, 0x00, 0, 1},
   grade_c_convoy_lean  = {3, "C", "Sloppy work up there.", "Supply line severed.", "No McCoy tab today.", 0, 0, 0x03, 0x09, 0x03, 5, 0x00, 0x00, 0, 0},
   grade_d_mickey_danger= {4, "D", "Limped back alive.", "Keep it sharp, Simon.", "No McCoy tab today.", 1, 1, 0x02, 0x00, 0x03, 10, 0x00, 0x00, 0, 0},
+  convoy_escort_s      = {0, "S", "Flawless sortie.", "Gunship escort down.", "No McCoy tab today.", 0, 0, 0x05, 0x09, 0x00, 0, 0x00, 0x00, 0, 0, 3, 0},
+  convoy_air_s         = {0, "S", "Flawless sortie.", "Air transports downed.", "No McCoy tab today.", 0, 0, 0x05, 0x09, 0x00, 0, 0x00, 0x00, 0, 0, 4, 0},
+  convoy_flee_c        = {3, "C", "Sloppy work up there.", "Trucks slipped away.", "No McCoy tab today.", 0, 0, 0x03, 0x09, 0x00, 0, 0x00, 0x00, 0, 0, 1, 3},
 }
 local spec = CASES[CASE]
 check("known case " .. CASE, spec ~= nil)
@@ -66,6 +69,7 @@ hookBoth(0x00, 0xB2E7, function()
       wr(0xD3, spec[7])
       wr(0xAE, spec[8])
       wr(0xAF, spec[9])
+      if spec[16] then wr(0x0F940, 0xC5) wr(0x0F949, spec[16]) wr(0x0F94E, 1) wr(0x0F94F, spec[17]) end
       if CASE ~= "grade_s_tomcat_heavy" and CASE ~= "grade_d_mickey_danger" then
         wr(0xF825, spec[10])
         wr(0xF82C, spec[11])

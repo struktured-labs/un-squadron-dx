@@ -20,6 +20,8 @@
 !CVOPT     = $7EF837
 !CVOPT_SIG = $7EF838
 !CVOPT_SIGV = $D3
+!CV_RESUP   = $7EF9F6       ; Enemy Resupplied flag (owned by asm/convoy.asm)
+!CV_RESUP_C = $7EF9FA       ; cumulative resupply count
 !CVOPTROW  = !CASHROW+1
 if defined("RUMBLE_ROW")
     !CVOPTVRAM = $4F20      ; row 25, under INF CASH (row 24)
@@ -83,8 +85,9 @@ mc_cold:
     %mc_call(lr_cold)
     php
     sep #$20
+    lda #$01
+    sta.l !CASH_OFF         ; INF CASH default OFF (MID GAME and ALWAYS stay as options)
     lda #$00
-    sta.l !CASH_OFF
     sta.l !MC_CNT
     sta.l !MC_SLOT
     sta.l !MC_SND
@@ -238,41 +241,8 @@ mc_loop:
     lda.b $9F
     jml $80B30D
 
-mc_pay:                     ; exact stage-$09 clear bonus, capped at the maximum displayable money
-    lda.b $D9
-    pha
-    sed
-    clc
-    lda.b $D7
-    adc.l $819B8B
-    sta.b $D7
-    lda.b $D8
-    adc.l $819B8C
-    sta.b $D8
-    lda.b $D9
-    adc #$00
-    sta.b $D9
-    cld
-    bcs .internal
-    pla
-    cmp #$10
-    bcs .done               ; already above the display cap: keep the stock internal value
-    lda.b $D9
-    cmp #$10
-    bcc .done
-    lda #$99
-    sta.b $D7
-    sta.b $D8
-    lda #$09
-    sta.b $D9
-    rts
-.internal:
-    pla
-    lda #$99
-    sta.b $D7
-    sta.b $D8
-    sta.b $D9
-.done:
+mc_pay:                     ; delegates to bank $9D: SKIP/STANDARD pay $20k, ENHANCED pays $0 + resupplies enemy
+    jsl mc_pay_mode
     rts
 
 ;; ---- OPTION MODE
@@ -476,16 +446,16 @@ print "convoy option: $8A:FF80-", hex(cvopt_end)
 ;; ---- INF CASH three-value option code, $9D:F600-$9D:FFFF (unused Capcom tail pad, duplicate of the $9F pad)
 org $9DF600
     assert read4($1DF600) == $184AD380 && read4($1DFFFC) == $E9E821D9, "inf cash: $9D:F600 is not free"
-;; A = 0 MID GAME / 1 OFF / 2 ALWAYS. Invalid signature or value -> MID GAME. m8; preserves X/Y.
+;; A = 0 MID GAME / 1 OFF / 2 ALWAYS. Invalid signature or value -> OFF. m8; preserves X/Y.
 cash_get:
     lda.l !CASH_SIG
     cmp #!CASH_SIGV
-    bne .mid
+    bne .off
     lda.l !CASH_OFF
     cmp #$03
     bcc .ok
-.mid:
-    lda #$00
+.off:
+    lda #$01
 .ok:
     and #$FF             ; return Z reflecting A (CMP above changed the flags)
     rtl
@@ -527,6 +497,64 @@ cash_draw:
     sep #$20
     jsl mc_put_rtl
     jml mc_draw_ret
+;; Map Hold-SELECT destroy payout: SKIP/STANDARD pay stock $20,000; ENHANCED pays $0 and sets Enemy Resupplied.
+mc_pay_mode:
+    lda.l !CVOPT_SIG
+    cmp #!CVOPT_SIGV
+    bne .enh_miss
+    lda.l !CVOPT
+    cmp #$02
+    beq .enh_miss
+    cmp #$03
+    bcs .enh_miss
+    ;; SKIP (0) or STANDARD (1): exact stage-$09 clear bonus (+$20,000), capped at $099999
+    lda.b $D9
+    pha
+    sed
+    clc
+    lda.b $D7
+    adc.l $819B8B
+    sta.b $D7
+    lda.b $D8
+    adc.l $819B8C
+    sta.b $D8
+    lda.b $D9
+    adc #$00
+    sta.b $D9
+    cld
+    bcs .internal
+    pla
+    cmp #$10
+    bcs .done
+    lda.b $D9
+    cmp #$10
+    bcc .done
+    lda #$99
+    sta.b $D7
+    sta.b $D8
+    lda #$09
+    sta.b $D9
+    rtl
+.internal:
+    pla
+    lda #$99
+    sta.b $D7
+    sta.b $D8
+    lda #$09
+    sta.b $D9
+.done:
+    rtl
+.enh_miss:
+    ;; ENHANCED: no free skip money; counts as missed convoy -> Enemy Resupplied
+    lda #$01
+    sta.l !CV_RESUP
+    lda.l !CV_RESUP_C
+    cmp #$FF
+    beq +
+    inc a
+    sta.l !CV_RESUP_C
++   rtl
+
 cash_end:
     assert cash_end <= $9E0000, "inf cash code overflows bank 1D"
 print "inf cash option: $9D:F600-", hex(cash_end)

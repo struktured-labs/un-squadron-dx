@@ -129,7 +129,7 @@ run(function()
     mv("left") check("menu: left STANDARD -> SKIP", rd(OPT) == 0 and val() == "SKIP    ", rd(OPT) .. " [" .. val() .. "]")
     mv("left") check("menu: left SKIP -> ENHANCED (wrap)", rd(OPT) == 2 and val() == "ENHANCED", rd(OPT) .. " [" .. val() .. "]")
     mv("left") check("menu: left ENHANCED -> STANDARD (kept for exit)", rd(OPT) == 1 and val() == "STANDARD", rd(OPT) .. " [" .. val() .. "]")
-    check("menu: other options untouched", rd(0x0F817) == 0 and rd(0x0F81F) == 0)
+    check("menu: other options untouched", rd(0x0F817) == 0 and rd(0x0F81F) == 1)
     mv("down") check("menu: down from CONVOY -> EXIT", rd(OHL) == 0, hex(rd(OHL)))
     mv("up") check("menu: up from EXIT -> CONVOY", rd(OROW) == CVROW and rd(OHL) == CVROW + 1, hex(rd(OROW)) .. " " .. hex(rd(OHL)))
     mv("up") check("menu: up from CONVOY -> INF CASH", rd(OROW) == CASHROW and rd(OHL) == CASHROW + 1, hex(rd(OROW)) .. " " .. hex(rd(OHL)))
@@ -146,7 +146,7 @@ run(function()
     shot("menu_standard_ingame")
   elseif CASE == "skip" or CASE == "ref_holdskip" then
     local tag = CASE
-    if CASE == "skip" then armOption(0, 0xD3) else armOption(2, 0xD3) end
+    if CASE == "skip" then armOption(0, 0xD3) else armOption(1, 0xD3) end
     bootToNode(10)
     if CASE == "skip" then
       check("skip: convoy mission ends immediately (never played)", rd(0xAB) == 0x88 and rd(0xAF) == 9 and rd(0xB2) == 0 and rd(0x14F0) == 0,
@@ -218,12 +218,20 @@ run(function()
     step(60)
     shot(CASE .. "_frame")
     local ok = holdSelectSkip()
-    check(CASE .. ": Hold-SELECT skip ends the mission", ok and rd(0xAB) == 0x88 and rd(0xB2) == 0, string.format("AB=%02x B2=%02x", rd(0xAB), rd(0xB2)))
-    local r = finishMission(CASE)
-    logRes(CASE, r)
-    check(CASE .. ": skip pays base 5,000 pts / $20,000", r.bonus == "0050/0200", tostring(r.bonus))
-    check(CASE .. ": back on the map, convoy node cleared", r.left and r.nodes == "02 82 82 82 82 82 82 84 c6 c8 ca ca 8a 8a", r.nodes)
-    if CASE == "standard_skip" then check("standard_skip: no convoy WRAM writes", writes == 0, "writes " .. writes) end
+    if CASE == "standard_skip" then
+      check("standard_skip: Hold-SELECT skip ends with bonus", ok and rd(0xAB) == 0x88 and rd(0xB2) == 0, string.format("AB=%02x B2=%02x", rd(0xAB), rd(0xB2)))
+      local r = finishMission(CASE)
+      logRes(CASE, r)
+      check("standard_skip: skip pays base 5,000 pts / $20,000", r.bonus == "0050/0200", tostring(r.bonus))
+      check("standard_skip: back on the map, convoy node cleared", r.left and r.nodes == "02 82 82 82 82 82 82 84 c6 c8 ca ca 8a 8a", r.nodes)
+      check("standard_skip: no convoy WRAM writes", writes == 0, "writes " .. writes)
+    else
+      check("enhanced_skip: Hold-SELECT skip ends with NO BONUS ($B2=$88) + RESUP=1", ok and rd(0xAB) == 0x88 and rd(0xB2) == 0x88 and rd(0x0F9F6) == 1, string.format("AB=%02x B2=%02x resup=%d", rd(0xAB), rd(0xB2), rd(0x0F9F6)))
+      local r = finishMission(CASE)
+      logRes(CASE, r)
+      check("enhanced_skip: NO BONUS ($0 pay)", r.bonus == nil, tostring(r.bonus))
+      check("enhanced_skip: back on the map", r.left)
+    end
   end
   finish(#FAIL == 0 and 0 or 1)
 end)

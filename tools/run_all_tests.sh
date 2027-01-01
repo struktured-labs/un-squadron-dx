@@ -94,6 +94,12 @@ for rt in R G; do
   for c in standard_skip enhanced_skip; do job $rt/toggle-$c $rom test/convoy_toggle.lua UNS_CASE=$c; done
 done
 job N/toggle-menu build/un-squadron-fastrom-opt.sfc test/convoy_toggle.lua UNS_CASE=menu UNS_NORUMBLE=1 UNS_RAM=AllOnes
+
+# Convoy Economy pass (appearance roll, Enemy Resupplied, lethality/life loss, skip/trick modes, affordability)
+for c in appearance resupplied lethality skip_modes timeout affordability; do
+  job R/econ-$c $R test/convoy_economy.lua UNS_CASE=$c
+  job G/econ-$c $G test/convoy_economy.lua UNS_CASE=$c
+done
 wait
 rc=0
 for d in $(find "$OUT" -mindepth 2 -maxdepth 2 -type d | sort); do
@@ -108,7 +114,7 @@ done
 for rt in R G; do
   a=$(command grep -a 'REWARD skip' $OUT/$rt/cargoskip-skip/script.log | sed 's/.*bonus \(\S*\) nobonus \(\S*\) score\(\S*\) money\(\S*\).*/\1 \2/')
   b=$(command grep -a 'REWARD legit' $OUT/$rt/cargoskip-legit/script.log | sed 's/.*bonus \(\S*\) nobonus \(\S*\) score\(\S*\) money\(\S*\).*/\1 \2/')
-  if [ "$a" = "0050/0200 false" ] && echo "$b" | command grep -q ' false$'; then echo "PASS $rt/cargoskip-reward skip=base($a) legit=scored($b)"; else echo "FAIL $rt/cargoskip-reward skip '$a' legit '$b'"; rc=1; fi
+  if [ "$a" = "nil true" ] && echo "$b" | command grep -q ' false$'; then echo "PASS $rt/cargoskip-reward skip=nobonus($a) legit=scored($b)"; else echo "FAIL $rt/cargoskip-reward skip '$a' legit '$b'"; rc=1; fi
 done
 for rt in R G; do   # attract / demo gate of FIRE MODE: the same shot count in NORMAL / TURBO / AUTO
   a=$(command grep -a -o 'DEMO mode 0 shots [0-9]*' $OUT/$rt/firedemo-0/script.log | awk '{print $5}')

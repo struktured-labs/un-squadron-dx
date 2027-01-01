@@ -84,8 +84,8 @@ end
 
 run(function()
   step(200)
-  check("power-on default: INF CASH on", rd(CASH) == 0, h(rd(CASH)))
-  if CASE == "off" then
+  check("power-on default: INF CASH off", rd(CASH) == 1, h(rd(CASH)))
+  if CASE == "on" then
     press("start", 4, 30) press("down", 4, 30) press("start", 4, 150)
     local sound = false
     hookBoth(0x00, 0xC3D6, function() sound = true end)
@@ -93,10 +93,12 @@ run(function()
     local target = os.getenv("UNS_NORUMBLE") == "1" and 1 or 2
     for i = 0, target do press("down", 4, 30) end
     check("options: on INF CASH row", rd(0xF818) == target and rd(0xF819) == target + 1)
-    press("left", 4, 30)          -- MID GAME -> OFF
-    check("options: INF CASH off", rd(CASH) == 1)
+    press("right", 4, 30)         -- OFF -> MID GAME
+    check("options: INF CASH mid game", rd(CASH) == 0)
     press("down", 4, 30) press("down", 4, 30) press("start", 4, 60) press("up", 4, 20)   -- CONVOY row, EXIT, leave
   end
+  -- Set CONVOY = STANDARD for stock $20k map-destroy & guaranteed-respawn verification (ENHANCED tested in convoy_economy.lua)
+  wr(0x0F837, 1) wr(0x0F838, 0xD3)
 
   toMap()
   dump("initial map")

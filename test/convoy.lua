@@ -135,7 +135,7 @@ local function runRankCase(targetClockSec, hits, spTrk, spMulti, spTargs, bkills
   forceSeed(0x1337)
   forceVariant(0) -- Canyon Run
   bootToNode(10)
-  check("sig/ver ok", rd(CV.SIG) == 0xC5 and rd(CV.VER) == 0x03)
+  check("sig/ver ok", rd(CV.SIG) == 0xC5 and rd(CV.VER) == 0x04)
   check("forced seed & var", rd16(CV.SEED) == 0x1337 and rd(CV.VAR) == 0)
   for f = 1, 1800 do
     if rd(0xAB) ~= 0 or rd(0xA8) ~= 0x88 then break end
@@ -248,34 +248,34 @@ local function runFleeCase(targetKills, expBaseBcd, expBaseDollars, expMaxRank)
     local btot = rd16(CV.BTOT)
     -- Time(30s)=+$5k + NoHit=+$4k + 3 Bounty=+$3k = +$12k ($0120)
     log(string.format("FLEE_RES %s rk=%d (cap >=%d) btot=%04x dm=%d (exp %d)",
-      CASE, rk, expMaxRank, btot, dm, expBaseDollars + 120))
+      CASE, rk, expMaxRank, btot, dm, expBaseDollars + 130))
     check(CASE .. ": rank capped properly", rk == expMaxRank, string.format("got %d exp %d", rk, expMaxRank))
-    check(CASE .. ": prorated base + bonus paid", dm == expBaseDollars + 120,
-      string.format("dm=%d exp=%d", dm, expBaseDollars + 120))
+    check(CASE .. ": prorated base + bonus paid", dm == expBaseDollars + 130,
+      string.format("dm=%d exp=%d", dm, expBaseDollars + 130))
   end
 end
 
 run(function()
   if CASE == "rank_s" then
-    -- >=25s (+$5k,4pt) + 0 hits (+$4k,3pt) + sp_tier 2 (+$2k,2pt) + 1 bounty (+$1k,1pt) = 10pt -> S, +$12k ($0120)
-    runRankCase(0x30, 0, 1, 1, 2, 1, 0, 0x0130, 130)
+    -- >=20s (+$6k,4pt) + 0 hits (+$4k,3pt) + sp_tier 3 (+$3k,3pt) + 1 bounty (+$1k,1pt) = 11pt -> S (+$15k rank) -> +$29k ($0290)
+    runRankCase(0x22, 0, 1, 1, 2, 1, 0, 0x0290, 290)
   elseif CASE == "rank_a" then
-    -- >=18s (+$3k,3pt) + 0 hits (+$4k,3pt) + sp_tier 1 (+$1k,1pt) + 0 bounty = 7pt -> A, +$8k ($0080)
-    runRankCase(0x20, 0, 1, 0, 1, 0, 1, 0x0080, 80)
+    -- >=14s (+$4k,3pt) + 0 hits (+$4k,3pt) + sp_tier 1 (+$1k,1pt) + 0 bounty = 7pt -> A (+$10k rank) -> +$19k ($0190)
+    runRankCase(0x16, 0, 1, 0, 1, 0, 1, 0x0190, 190)
   elseif CASE == "rank_b" then
-    -- >=10s (+$2k,2pt) + 1 hit (+$1k,1pt) + sp_tier 2 (+$2k,2pt) + 0 bounty = 5pt -> B, +$5k ($0050)
-    runRankCase(0x12, 1, 1, 1, 1, 0, 2, 0x0050, 50)
+    -- >=8s (+$2k,2pt) + 1 hit (+$1k,1pt) + sp_tier 2 (+$2k,2pt) + 0 bounty = 5pt -> B (+$4k rank) -> +$9k ($0090)
+    runRankCase(0x10, 1, 1, 1, 1, 0, 2, 0x0090, 90)
   elseif CASE == "rank_c" then
-    -- >=5s (+$1k,1pt) + 1 hit (+$1k,1pt) + sp_tier 1 (+$1k,1pt) + 0 bounty = 3pt -> C, +$3k ($0030)
-    runRankCase(0x06, 1, 1, 0, 1, 0, 3, 0x0030, 30)
+    -- >=3s (+$1k,1pt) + 1 hit (+$1k,1pt) + sp_tier 1 (+$1k,1pt) + 0 bounty = 3pt -> C (+$0) -> +$3k ($0030)
+    runRankCase(0x04, 1, 1, 0, 1, 0, 3, 0x0030, 30)
   elseif CASE == "rank_d" then
-    -- <5s ($0,0pt) + 2 hits ($0,0pt) + 0 sp + 0 bounty = 0pt -> D, +$0 ($0000)
-    runRankCase(0x03, 2, 0, 0, 0, 0, 4, 0x0000, 0)
+    -- <3s ($0,0pt) + 2 hits ($0,0pt) + 0 sp + 0 bounty = 0pt -> D (+$0) -> +$0 ($0000)
+    runRankCase(0x01, 2, 0, 0, 0, 0, 4, 0x0000, 0)
   elseif CASE == "special_mastery" then
     -- Verify NO ammo penalty (SP=5 fired) AND tier-3 mastery (1 truck + 1 multi-kill + 2 targets -> +$3k, +3pt)
-    -- >=18s (+$3k,3pt) + 0 hits (+$4k,3pt) + sp_tier 3 (+$3k,3pt) + 0 bounty = 9pt -> S, +$10k ($0100)
+    -- >=14s (+$4k,3pt) + 0 hits (+$4k,3pt) + sp_tier 3 (+$3k,3pt) + 0 bounty = 9pt -> S (+$15k rank) -> +$26k ($0260)
     wr(CV.SP, 5)
-    runRankCase(0x20, 0, 1, 1, 2, 0, 0, 0x0100, 100)
+    runRankCase(0x16, 0, 1, 1, 2, 0, 0, 0x0260, 260)
     check("special_mastery: BSP == $0030 ($3k)", rd16(CV.BSP) == 0x0030, string.format("bsp=%04x", rd16(CV.BSP)))
   elseif CASE == "bounty" then
     forceSeed(0x4242)
@@ -375,8 +375,8 @@ run(function()
     for s = 1, 64 do
       local r = xs16(s)
       local rv = r & 7
-      local ve = (rv < 4) and 0 or ((rv < 7) and 1 or 2)
-      local vl = (rv == 0) and 0 or ((rv == 1) and 1 or ((rv < 4) and 2 or ((rv < 6) and 3 or 4)))
+      local ve = (rv < 2) and 0 or ((rv < 5) and 1 or ((rv < 7) and 2 or 3))
+      local vl = (rv == 0) and 1 or ((rv < 3) and 2 or ((rv < 6) and 3 or 4))
       earlyVar[ve] = earlyVar[ve] + 1
       lateVar[vl] = lateVar[vl] + 1
       -- Advance 18 bounty calls
@@ -394,10 +394,10 @@ run(function()
     log(string.format("SWEEP64 early=%d/%d/%d late=%d/%d/%d pcount2=%d pcount3=%d styles=%d/12",
       earlyVar[0], earlyVar[1], earlyVar[2], lateVar[0], lateVar[1], lateVar[2],
       seenPCount[2], seenPCount[3], nStyles))
-    check("passability: early has 0% Escort/Air", earlyVar[3] == 0 and earlyVar[4] == 0)
-    check("passability: early favors Canyon+Fleeing over Night", earlyVar[0] + earlyVar[1] > earlyVar[2] * 3)
-    check("passability: late includes all 5 variants (Canyon/Flee/Night/Escort/Air)",
-      lateVar[0] > 0 and lateVar[1] > 0 and lateVar[2] > 0 and lateVar[3] > 0 and lateVar[4] > 0)
+    check("passability: early has 0% Air and includes Canyon/Flee/Night/Escort",
+      earlyVar[4] == 0 and earlyVar[0] > 0 and earlyVar[1] > 0 and earlyVar[2] > 0 and earlyVar[3] > 0)
+    check("passability: late shifts to Flee/Night/Escort/Air (0% easy Canyon)",
+      lateVar[0] == 0 and lateVar[1] > 0 and lateVar[2] > 0 and lateVar[3] > 0 and lateVar[4] > 0)
     check("passability: both 2-pillar and 3-pillar sequences generated", seenPCount[2] > 0 and seenPCount[3] > 0)
     check("passability: all 12 pillar archetypes covered across 64 seeds", nStyles == 12, "covered=" .. nStyles)
   elseif CASE == "flee_2trucks" then

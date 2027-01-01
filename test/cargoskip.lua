@@ -76,16 +76,14 @@ run(function()
     check("skip: mission over after exactly HOLD held frames", rd(0xAB) == 0x88 and abGf == gfP + HOLD, string.format("AB=%02x frames held %s (HOLD %d)", rd(0xAB), tostring((abGf or 0) - gfP), HOLD))
     check("skip: indicator cleared, counter 0", rd(CSUI) == 0 and rd(CSCNT) == 0, string.format("UI=%02x CNT=%d", rd(CSUI), rd(CSCNT)))
     check("skip: clock controller removed, clock frozen at the time left", not ctrlAlive(), clock())
-    check("skip: no cargo left, counter 0, B2 0 (bonus)", cargoLeft() == 0 and rd(0x14F0) == 0 and rd(0xB2) == 0, string.format("cargo %d 14F0 %02x B2 %02x", cargoLeft(), rd(0x14F0), rd(0xB2)))
+    check("skip: ENHANCED no cargo left, counter 0, B2 $88 (NO BONUS), RESUP=1", cargoLeft() == 0 and rd(0x14F0) == 0 and rd(0xB2) == 0x88 and rd(0x0F9F6) == 1, string.format("cargo %d 14F0 %02x B2 %02x resup=%d", cargoLeft(), rd(0x14F0), rd(0xB2), rd(0x0F9F6)))
     local c1 = clock()
     step(30) shot("skip_explosions")
     step(120)
     check("skip: clock still frozen", clock() == c1, clock() .. " vs " .. c1)
     held = {}
     results("skip")
-    local function rw(a) return emu.read(a, M) + 256 * emu.read(a + 1, M) end
-    local exp = string.format("%04x/%04x", rw(0x819B63 + 2 * 9), rw(0x819B79 + 2 * 9))   -- DB = $81 in the results task
-    check("skip: full stage-$09 bonus loaded (tables $81:9B63/$81:9B79)", bonus == exp and not noBonus, tostring(bonus) .. " expected " .. exp)
+    check("skip: ENHANCED Hold-SELECT pays NO BONUS ($0) and sets RESUP", bonus == nil and noBonus and rd(0x0F9F6) == 1, tostring(bonus) .. " nobonus=" .. tostring(noBonus))
   elseif CASE == "cancel" then
     for i = 1, 6 do for f = 1, 30 do botFrame(i, f) step() end end
     held = {} step(10)

@@ -94,25 +94,25 @@ end
 
 run(function()
   step(200)
-  check("power-on default: MID GAME", rd(CASH) == 0 and rd(SIG) == SIGV, h(rd(CASH)) .. " " .. h(rd(SIG)))
+  check("power-on default: OFF", rd(CASH) == 1 and rd(SIG) == SIGV, h(rd(CASH)) .. " " .. h(rd(SIG)))
 
   if CASE == "menu" then
     openMenu()
     check("menu: INF CASH label", vtext(CV + 8, 8) == "INF CASH", vtext(CV + 8, 8))
-    expect("menu: default MID GAME", 0)
+    expect("menu: default OFF", 1)
     check("menu: value highlighted", vattr(CV + 19) == 0x24 and vattr(CV + 26) == 0x24, h(vattr(CV + 19)))
-    shot("infcash_midgame")
+    shot("infcash_off")
+    mv("right") expect("menu: right OFF -> MID GAME", 0) shot("infcash_midgame")
     mv("right") expect("menu: right MID GAME -> ALWAYS", 2) shot("infcash_always")
-    mv("right") expect("menu: right ALWAYS -> OFF (wrap)", 1) shot("infcash_off")
-    mv("right") expect("menu: right OFF -> MID GAME", 0)
-    mv("left")  expect("menu: left MID GAME -> OFF", 1)
+    mv("right") expect("menu: right ALWAYS -> OFF (wrap)", 1)
     mv("left")  expect("menu: left OFF -> ALWAYS (wrap)", 2)
     mv("left")  expect("menu: left ALWAYS -> MID GAME", 0)
+    mv("left")  expect("menu: left MID GAME -> OFF", 1)
 
-    -- garbage displayed in the menu falls back to MID GAME; leaving and re-entering the row redraws it
+    -- garbage displayed in the menu falls back to OFF; leaving and re-entering the row redraws it
     local bad = {
       {"bad signature, ALWAYS", 2, 0x00},
-      {"bad signature, OFF", 1, 0xFF},
+      {"bad signature, MID GAME", 0, 0xFF},
       {"invalid value 3", 3, SIGV},
       {"invalid value FF", 0xFF, SIGV},
     }
@@ -120,10 +120,11 @@ run(function()
       mv("up")
       wr(CASH, b[2]) wr(SIG, b[3])
       mv("down")
-      check("menu: " .. b[1] .. " displays MID GAME", val() == "MID GAME" and rd(0xF818) == CASHROW, "[" .. val() .. "]")
+      check("menu: " .. b[1] .. " displays OFF     ", val() == "OFF     " and rd(0xF818) == CASHROW, "[" .. val() .. "]")
       mv("right")
-      expect("menu: " .. b[1] .. ", right cycles from MID GAME to ALWAYS", 2)
+      expect("menu: " .. b[1] .. ", right cycles from OFF to MID GAME", 0)
     end
+    mv("right") expect("menu: set ALWAYS before leaving", 2)
     check("menu: CONVOY option untouched", rd(0x0F837) == 2 and rd(0x0F838) == 0xD3)
     check("menu: FIRE MODE untouched", rd(0x0F817) == 0)
     check("menu: VRAM queue never wrapped", wraps == 0 and maxq < 255, "wraps " .. wraps .. " max " .. maxq)
@@ -170,18 +171,18 @@ run(function()
   elseif CASE == "garbage" then
     wr(CASH, 2) wr(SIG, 0x00)
     toMap()
-    check("garbage signature: first map not topped up (MID GAME)", firstMap == "000030", tostring(firstMap))
-    local bad = {{2, 0x00}, {1, 0x00}, {2, 0xFF}, {1, 0xFF}, {3, SIGV}, {0x80, SIGV}, {0xFF, SIGV}}
+    check("garbage signature: first map not topped up (OFF)", firstMap == "000030", tostring(firstMap))
+    local bad = {{2, 0x00}, {0, 0x00}, {2, 0xFF}, {0, 0xFF}, {3, SIGV}, {0x80, SIGV}, {0xFF, SIGV}}
     for _, b in ipairs(bad) do
       wr(CASH, b[1]) wr(SIG, b[2])
       setMoney(0, 0x12, 0x34) step(4)
-      check(string.format("garbage %02X/%02X: no top-up before the gate", b[1], b[2]), money() == "001234", money())
+      check(string.format("garbage %02X/%02X: no top-up before the gate (OFF)", b[1], b[2]), money() == "001234", money())
     end
     unlockGate()
     for _, b in ipairs(bad) do
       wr(CASH, b[1]) wr(SIG, b[2])
       setMoney(0, 0x12, 0x34) step(4)
-      check(string.format("garbage %02X/%02X: tops up after the gate", b[1], b[2]), money() == "099999", money())
+      check(string.format("garbage %02X/%02X: no top-up after the gate (OFF fallback)", b[1], b[2]), money() == "001234", money())
     end
 
   elseif CASE == "off" then

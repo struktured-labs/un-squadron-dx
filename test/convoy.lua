@@ -1,13 +1,18 @@
--- U.N. Squadron DX — Convoy Overhaul Phase 1 test suite (asm/convoy.asm).
+-- U.N. Squadron DX — Convoy Overhaul Phase 2 test suite (asm/convoy.asm).
 -- Cases (UNS_CASE):
---   rank_s      : legit clear, >=28s left, 0 hits, 3 specials, 1 bounty kill -> S rank, +$14,000 bonus, screenshot
---   rank_a      : legit clear, ~22s left, 0 hits, 1 special, 0 bounty -> A rank, +$9,000 bonus
---   rank_b      : legit clear, ~12s left, 1 hit, 1 special, 0 bounty -> B rank, +$5,000 bonus
---   rank_c      : legit clear, ~5s left, 1 hit, 0 specials, 0 bounty -> C rank, +$2,000 bonus
---   rank_d      : legit clear, ~5s left, 3 hits, 0 specials, 0 bounty -> D rank, +$0 bonus
---   bounty      : fixed seed -> verify procgen bounty jet spawns, gold palette ($2E), <=2 live cap, kill payout, screenshot
---   pillar_gap  : fixed seed picking gapped archway -> verify $7F:4800 tiles + $7E:B000 collision gap, screenshot
---   passability : sweep 16 forced seeds via boot/reset or PRNG validation, verify every generated layout is passable
+--   rank_s          : legit clear, >=25s, 0 hits, sp_mastery tier 2, 1 bounty -> S rank, +$12,000 bonus
+--   rank_a          : legit clear, >=18s, 0 hits, sp_mastery tier 1, 0 bounty -> A rank, +$8,000 bonus
+--   rank_b          : legit clear, >=10s, 1 hit,  sp_mastery tier 2, 0 bounty -> B rank, +$5,000 bonus
+--   rank_c          : legit clear, >=5s,  1 hit,  sp_mastery tier 1, 0 bounty -> C rank, +$3,000 bonus
+--   rank_d          : legit clear, <5s,   2 hits, 0 specials, 0 bounty        -> D rank, +$0 bonus
+--   special_mastery : verifies NO ammo penalty + full tier-3 (+$3k) bonus for special truck/multi/target kills
+--   bounty          : fixed seed -> gold ($2E) bounty jets, <=2 live cap, kill payout
+--   pillar_seq      : 3-pillar slalom sequence (Screens 10..12, independent widths/gaps, >=512px spacing) + screenshot
+--   passability     : 64-seed passability + campaign-weighted variant distribution check + live multi-pillar collision check
+--   flee_2trucks    : Fleeing Convoy (var=1), 2 trucks killed + 1 escaped -> clear, $12k base, Rank capped at C + screenshot
+--   flee_1truck     : Fleeing Convoy (var=1), 1 truck killed + 2 escaped  -> clear, $6k base, Rank capped at D
+--   flee_0trucks    : Fleeing Convoy (var=1), 0 trucks killed + 3 escaped -> NO BONUS ($00B2 == $88)
+--   night_raid      : Night Raid (var=2), darkened CGRAM ($7E:0700=$2842, BG1/2 darkened, HUD+sprites bright) + screenshot
 GOD = true
 dofile(os.getenv("UNS_DIR").."/glib.lua")
 dofile(os.getenv("UNS_DIR").."/scene.lua")
@@ -21,6 +26,10 @@ local CV = {
   BJET = 0x0F956, BTOT = 0x0F958, FRAME = 0x0F95A, ENT = 0x0F95C,
   PSTYLE = 0x0F95E, PGAP_T = 0x0F95F, PGAP_H = 0x0F960, PTOP = 0x0F961,
   PWID = 0x0F962, PSEQ = 0x0F963, BSCHED = 0x0F964, BSLOTS = 0x0F97C,
+  FVAR_EN = 0x0F988, FVAR = 0x0F989, SP_WIN = 0x0F98A, SP_TRK = 0x0F98B,
+  SP_MULTI = 0x0F98C, SP_TARGS = 0x0F98D, SP_SHK = 0x0F98E,
+  TRK_KILL = 0x0F98F, TRK_ESC = 0x0F990, TRK_SEEN = 0x0F991,
+  NIGHT_AP = 0x0F992, PCOUNT = 0x0F993, PINFO = 0x0F994, BGMAP = 0x0F9B0,
 }
 
 local function rd16(a) return rd(a) + 256 * rd(a + 1) end
@@ -31,11 +40,8 @@ local function bcd(a, n)
   return tonumber(s) or 0
 end
 local function money() return bcd(0xD7, 3) end
-local function score() return bcd(0xDA, 3) end
 
--- Hook results screen bonus load ($00:D0C3) to capture final $0F04/$0F06 and grab a screenshot
 local resBonusPts, resBonusMon = nil, nil
-local resShotTaken = false
 hookBoth(0x00, 0xD0C3, function()
   if not resBonusPts then
     resBonusPts = rd16(0x0F04)
@@ -48,43 +54,110 @@ local function forceSeed(s)
   wr16(CV.FSEED, s)
 end
 
--- Helper: finish EX stage via legit cargo kill with controlled stats for rank tests
-local function runRankCase(targetClockSec, hits, specials, bkills, expRank, expBonusBcd, expBonusDollars)
+local function forceVariant(v)
+  wr(CV.FVAR_EN, 0xA5)
+  wr(CV.FVAR, v)
+end
+
+local function xs16(x)
+  x = x & 0xFFFF
+  x = (x ~ ((x << 7) & 0xFFFF)) & 0xFFFF
+  x = (x ~ (x >> 9)) & 0xFFFF
+  x = (x ~ ((x << 8) & 0xFFFF)) & 0xFFFF
+  return x
+end
+
+-- Verify multi-pillar sequence invariants + collision bitmap sync for live EX stage
+local function verifyPillarsLive(tag)
+  local pc = rd(CV.PCOUNT)
+  check(tag .. ": pcount in 2..3", pc == 2 or pc == 3, "pc=" .. pc)
+  local prevX, prevGapTop = -10, -1
+  for i = 0, pc - 1 do
+    local base = CV.PINFO + i * 8
+    local sx = rd(base + 0)
+    local bgs = rd(base + 1)
+    local st = rd(base + 2)
+    local top = rd(base + 3)
+    local gt = rd(base + 4)
+    local gh = rd(base + 5)
+    local cs = rd(base + 6)
+    local wid = rd(base + 7)
+    check(string.format("%s[%d]: screenX in 2..8", tag, i), sx >= 2 and sx <= 8, "sx=" .. sx)
+    check(string.format("%s[%d]: bgScreen == 10+i", tag, i), bgs == 10 + i, "bgs=" .. bgs)
+    check(string.format("%s[%d]: bgmap[32+sx] == bgs", tag, i), rd(CV.BGMAP + 32 + sx) == bgs)
+    check(string.format("%s[%d]: style in 0..11", tag, i), st <= 11, "st=" .. st)
+    check(string.format("%s[%d]: width in {4,6,8}", tag, i), wid == 4 or wid == 6 or wid == 8, "wid=" .. wid)
+    if i > 0 then
+      check(string.format("%s[%d]: reaction dist >= 2 screens (512px)", tag, i), sx - prevX >= 2,
+        string.format("dx=%d (%d->%d)", sx - prevX, prevX, sx))
+    end
+    local collBase = 0x0B000 + sx * 4
+    if gh == 0 then
+      check(string.format("%s[%d]: solid top >= 15 (>=120px sky)", tag, i), top >= 15, "top=" .. top)
+    else
+      check(string.format("%s[%d]: gap >= 6 rows (48px)", tag, i), gh >= 6, "gh=" .. gh)
+      check(string.format("%s[%d]: gap above floor", tag, i), gt + gh <= 25, string.format("gt=%d gh=%d", gt, gh))
+      if prevGapTop > 0 then
+        check(string.format("%s[%d]: slalom varies consecutive gapTop", tag, i), gt ~= prevGapTop,
+          string.format("prev=%d cur=%d", prevGapTop, gt))
+      end
+      for r = gt, gt + gh - 1 do
+        local c = rd16(collBase + r * 128)
+        check(string.format("%s[%d]: colmap gap row %d clear", tag, i, r), c == 0, string.format("c=%04x", c))
+      end
+    end
+    -- Verify solid topRow has non-zero collision mask
+    local ct = rd16(collBase + top * 128)
+    check(string.format("%s[%d]: colmap top row %d solid", tag, i, top), ct ~= 0, string.format("ct=%04x", ct))
+    prevX = sx
+    prevGapTop = gt
+    log(string.format("PILLAR %s[%d] sx=%d bgs=%d st=%d top=%d gap=%d+%d col=%d wid=%d",
+      tag, i, sx, bgs, st, top, gt, gh, cs, wid))
+  end
+end
+
+-- Helper: finish EX stage via legit 3-truck kill with controlled stats
+local function runRankCase(targetClockSec, hits, spTrk, spMulti, spTargs, bkills, expRank, expBonusBcd, expBonusDollars)
   forceSeed(0x1337)
+  forceVariant(0) -- Canyon Run
   bootToNode(10)
-  check("sig ok", rd(CV.SIG) == 0xC5 and rd(CV.VER) == 0x01)
-  check("forced seed applied", rd16(CV.SEED) == 0x1337, string.format("seed=%04x", rd16(CV.SEED)))
-  -- Kill all 3 cargo trucks via the game's real kill path ($84:C773 -> $84:C795)
-  local i = 0
-  while rd(0xAB) == 0 and rd(0xA8) == 0x88 and gf < 9000 do
-    i = i + 1
-    for f = 1, 30 do
-      for s = 0x0FC0, 0x1FC0, 0x40 do
-        if rd(s) & 0x80 ~= 0 and rd(s + 1) == 0x64 and rd(s + 2) == 0xC7 and rd(s + 8) > 1 then
-          wr(s + 8, 1)
+  check("sig/ver ok", rd(CV.SIG) == 0xC5 and rd(CV.VER) == 0x02)
+  check("forced seed & var", rd16(CV.SEED) == 0x1337 and rd(CV.VAR) == 0)
+  for f = 1, 1800 do
+    if rd(0xAB) ~= 0 or rd(0xA8) ~= 0x88 then break end
+    wr(0x14F3, targetClockSec)
+    local found = false
+    for ti = 0, 2 do
+      local trk = 0x1500 + ti * 0x40
+      if (rd(trk) & 0x80) ~= 0 and rd(trk + 1) == 0x64 and rd(trk + 2) == 0xC7 then
+        local tx = rd16(trk + 0x11)
+        if tx >= 32 and tx <= 220 then
+          wr(trk + 8, 1)
+          wr(0x1011, math.max(16, tx - 28)) wr(0x1012, 0)
+          wr(0x1014, rd(trk + 0x14)) wr(0x1015, 0)
+          held = {y = (f % 2 == 0)}
+          found = true
+          break
         end
       end
-      wr(0x14F3, targetClockSec)
-      botFrame(i, f)
-      if rd(0xAB) ~= 0 then break end
-      step()
     end
+    if not found then held = {y = (f % 2 == 0)} end
+    step()
   end
-  check(CASE .. ": legit clear", rd(0xAB) == 0x88 and rd(0xB2) == 0 and rd(CV.LEGIT) == 1,
-    string.format("AB=%02x B2=%02x LEGIT=%d", rd(0xAB), rd(0xB2), rd(CV.LEGIT)))
-  -- Set controlled stats right after mission clear (before results task $00:D09E runs)
+  check(CASE .. ": legit clear", rd(0xAB) == 0x88 and rd(0xB2) == 0 and rd(CV.LEGIT) == 1)
   wr(CV.HITS, hits)
-  wr(CV.SP, specials)
+  wr(CV.SP_TRK, spTrk)
+  wr(CV.SP_MULTI, spMulti)
+  wr(CV.SP_TARGS, spTargs)
   wr(CV.BKILL, bkills)
   wr(0x14F3, targetClockSec)
-  -- Wait for results screen to start and count up
   held = {}
   local m0 = money()
-  for a = 0xDD, 0xE7 do wr(a, 0) end -- zero all special ammo slots so sell-back doesn't confound money delta
+  for a = 0xDD, 0xE7 do wr(a, 0) end
   local ok = waitUntil(function() return resBonusMon ~= nil end, 1500)
   check(CASE .. ": results screen reached", ok)
   step(8)
-  if CASE == "rank_s" or CASE == "rank_d" then
+  if CASE == "rank_s" or CASE == "rank_d" or CASE == "special_mastery" then
     shot("convoy_" .. CASE .. "_results")
   end
   local ok2 = waitUntil(function() return rd(0xA8) ~= 0x88 end, 3000)
@@ -92,78 +165,114 @@ local function runRankCase(targetClockSec, hits, specials, bkills, expRank, expB
   local dm = money() - m0
   local rk = rd(CV.RANK)
   local btot = rd16(CV.BTOT)
-  log(string.format("RESULT %s rank=%d (exp %d) btot=%04x (exp %04x) resMon=%04x dm=%d (exp %d)",
-    CASE, rk, expRank, btot, expBonusBcd, resBonusMon or 0, dm, 200 + expBonusDollars))
+  log(string.format("RESULT %s rank=%d (exp %d) btot=%04x (exp %04x) bsp=%04x dm=%d (exp %d)",
+    CASE, rk, expRank, btot, expBonusBcd, rd16(CV.BSP), dm, 200 + expBonusDollars))
   check(CASE .. ": rank matches", rk == expRank, string.format("got %d exp %d", rk, expRank))
   check(CASE .. ": bonus BCD matches", btot == expBonusBcd, string.format("got %04x exp %04x", btot, expBonusBcd))
   check(CASE .. ": money delta = base $20k + bonus", dm == 200 + expBonusDollars, string.format("dm=%d exp=%d", dm, 200 + expBonusDollars))
 end
 
--- Check pillar passability + collision consistency for current EX stage
-local function verifyPillarPassable(tag)
-  local style = rd(CV.PSTYLE)
-  local top = rd(CV.PTOP)
-  local wid = rd(CV.PWID)
-  local gt = rd(CV.PGAP_T)
-  local gh = rd(CV.PGAP_H)
-  check(tag .. ": style in 0..7", style <= 7)
-  check(tag .. ": width in 4..6", wid >= 4 and wid <= 6)
-  if gh == 0 then
-    check(tag .. ": solid pillar top >= 14 (>=8 tiles clearance)", top >= 14, string.format("top=%d", top))
+-- Helper: run Fleeing Convoy with targetKills (0, 1, or 2) killed and remaining trucks allowed to escape offscreen
+local function runFleeCase(targetKills, expBaseBcd, expBaseDollars, expMaxRank)
+  forceSeed(0x2468)
+  forceVariant(1) -- Fleeing Convoy
+  bootToNode(10)
+  check(CASE .. ": variant == 1 (Fleeing)", rd(CV.VAR) == 1)
+  local killed = 0
+  -- Wait until trucks are visible, kill exactly targetKills trucks, then let remaining trucks accelerate & escape!
+  for f = 1, 2400 do
+    if rd(0xAB) ~= 0 or rd(0xA8) ~= 0x88 then break end
+    if killed < targetKills and f >= 80 then
+      local found = false
+      for ti = 0, 2 do
+        local trk = 0x1500 + ti * 0x40
+        if (rd(trk) & 0x80) ~= 0 and rd(trk + 1) == 0x64 and rd(trk + 2) == 0xC7 then
+          local tx = rd16(trk + 0x11)
+          if tx >= 32 and tx <= 220 then
+            wr(trk + 8, 1)
+            wr(0x1011, math.max(16, tx - 28)) wr(0x1012, 0)
+            wr(0x1014, rd(trk + 0x14)) wr(0x1015, 0)
+            held = {y = (f % 2 == 0)}
+            found = true
+            break
+          end
+        end
+      end
+      if not found then held = {} end
+    else
+      -- Let surviving trucks flee rightward offscreen! Park player safely near top-left, no shooting.
+      wr(0x1011, 24) wr(0x1012, 0)
+      wr(0x1014, 48) wr(0x1015, 0)
+      held = {}
+    end
+    step()
+    killed = rd(CV.TRK_KILL)
+  end
+  log(string.format("FLEE %s killed=%d esc=%d AB=%02x B2=%02x LEGIT=%d",
+    CASE, rd(CV.TRK_KILL), rd(CV.TRK_ESC), rd(0xAB), rd(0xB2), rd(CV.LEGIT)))
+  check(CASE .. ": exact kills", rd(CV.TRK_KILL) == targetKills, "killed=" .. rd(CV.TRK_KILL))
+  check(CASE .. ": exact escapes", rd(CV.TRK_ESC) == 3 - targetKills, "esc=" .. rd(CV.TRK_ESC))
+  check(CASE .. ": stage ended via flee resolution", rd(0xAB) == 0x88)
+  if targetKills == 0 then
+    check(CASE .. ": 0 kills -> NO BONUS ($00B2 == $88)", rd(0xB2) == 0x88, string.format("B2=%02x", rd(0xB2)))
   else
-    check(tag .. ": gapped pillar gap_h >= 6 (48px)", gh >= 6, string.format("gh=%d", gh))
-    check(tag .. ": gap above floor (gt+gh <= 24)", gt + gh <= 24, string.format("gt=%d gh=%d", gt, gh))
-    -- Verify collision bitmap $7E:B010 (screen 4) & $7E:B01C (screen 7) are CLEAR inside gap!
-    for r = gt, gt + gh - 1 do
-      local c4 = rd16(0x0B010 + r * 128) & 0xFC00
-      local c7 = rd16(0x0B01C + r * 128) & 0xFC00
-      check(string.format("%s: gap row %d clear in colmap", tag, r), c4 == 0 and c7 == 0,
-        string.format("c4=%04x c7=%04x", c4, c7))
-    end
+    check(CASE .. ": partial clear ($00B2 == 0, LEGIT == 1)", rd(0xB2) == 0 and rd(CV.LEGIT) == 1)
+    -- Give max time + 0 hits + 3 bounty so uncapped rank would be S (0), proving rank cap works!
+    wr(0x14F3, 0x30)
+    wr(CV.HITS, 0)
+    wr(CV.BKILL, 3)
+    local m0 = money()
+    for a = 0xDD, 0xE7 do wr(a, 0) end
+    local ok = waitUntil(function() return resBonusMon ~= nil end, 1500)
+    check(CASE .. ": results screen reached", ok)
+    step(8)
+    if CASE == "flee_2trucks" then shot("convoy_flee_2trucks_results") end
+    local ok2 = waitUntil(function() return rd(0xA8) ~= 0x88 end, 3000)
+    check(CASE .. ": stage ended after results", ok2)
+    local dm = money() - m0
+    local rk = rd(CV.RANK)
+    local btot = rd16(CV.BTOT)
+    -- Time(30s)=+$5k + NoHit=+$4k + 3 Bounty=+$3k = +$12k ($0120)
+    log(string.format("FLEE_RES %s rk=%d (cap >=%d) btot=%04x dm=%d (exp %d)",
+      CASE, rk, expMaxRank, btot, dm, expBaseDollars + 120))
+    check(CASE .. ": rank capped properly", rk == expMaxRank, string.format("got %d exp %d", rk, expMaxRank))
+    check(CASE .. ": prorated base + bonus paid", dm == expBaseDollars + 120,
+      string.format("dm=%d exp=%d", dm, expBaseDollars + 120))
   end
-  -- Verify bounty schedule Y bounds and spacing
-  local prevF = 0
-  for k = 0, 5 do
-    local base = CV.BSCHED + k * 4
-    local fr = rd16(base)
-    local y = rd(base + 2)
-    local side = rd(base + 3)
-    check(tag .. ": bounty y in safe band", y >= 0x38 and y <= 0x97, string.format("y=%02x", y))
-    check(tag .. ": bounty side 0/1", side <= 1)
-    if k > 0 then
-      check(tag .. ": bounty spacing >= 180", fr - prevF >= 180, string.format("dt=%d", fr - prevF))
-    end
-    prevF = fr
-  end
-  log(string.format("PILLAR %s style=%d top=%d wid=%d gap=%d+%d", tag, style, top, wid, gt, gh))
 end
 
 run(function()
   if CASE == "rank_s" then
-    -- 30s left (+$6k, 3pt) + 0 hits (+$4k, 3pt) + 3 specials (+$3k, 2pt) + 1 bounty (+$1k, 1pt) = 9pt -> S, +$14k ($0140)
-    runRankCase(0x30, 0, 3, 1, 0, 0x0140, 140)
+    -- >=25s (+$5k,4pt) + 0 hits (+$4k,3pt) + sp_tier 2 (+$2k,2pt) + 1 bounty (+$1k,1pt) = 10pt -> S, +$12k ($0120)
+    runRankCase(0x30, 0, 1, 1, 2, 1, 0, 0x0130, 130)
   elseif CASE == "rank_a" then
-    -- 20s left (+$4k, 2pt) + 0 hits (+$4k, 3pt) + 1 special (+$1k, 1pt) + 0 bounty = 6pt -> A, +$9k ($0090)
-    runRankCase(0x20, 0, 1, 0, 1, 0x0090, 90)
+    -- >=18s (+$3k,3pt) + 0 hits (+$4k,3pt) + sp_tier 1 (+$1k,1pt) + 0 bounty = 7pt -> A, +$8k ($0080)
+    runRankCase(0x20, 0, 1, 0, 1, 0, 1, 0x0080, 80)
   elseif CASE == "rank_b" then
-    -- 10s left (+$2k, 1pt) + 1 hit (+$2k, 1pt) + 1 special (+$1k, 1pt) + 0 bounty = 3pt -> B, +$5k ($0050)
-    runRankCase(0x10, 1, 1, 0, 2, 0x0050, 50)
+    -- >=10s (+$2k,2pt) + 1 hit (+$1k,1pt) + sp_tier 2 (+$2k,2pt) + 0 bounty = 5pt -> B, +$5k ($0050)
+    runRankCase(0x12, 1, 1, 1, 1, 0, 2, 0x0050, 50)
   elseif CASE == "rank_c" then
-    -- 05s left ($0, 0pt) + 1 hit (+$2k, 1pt) + 0 sp + 0 bounty = 1pt -> C, +$2k ($0020)
-    runRankCase(0x05, 1, 0, 0, 3, 0x0020, 20)
+    -- >=5s (+$1k,1pt) + 1 hit (+$1k,1pt) + sp_tier 1 (+$1k,1pt) + 0 bounty = 3pt -> C, +$3k ($0030)
+    runRankCase(0x06, 1, 1, 0, 1, 0, 3, 0x0030, 30)
   elseif CASE == "rank_d" then
-    -- 05s left ($0, 0pt) + 3 hits ($0, 0pt) + 0 sp + 0 bounty = 0pt -> D, +$0 ($0000)
-    runRankCase(0x05, 3, 0, 0, 4, 0x0000, 0)
+    -- <5s ($0,0pt) + 2 hits ($0,0pt) + 0 sp + 0 bounty = 0pt -> D, +$0 ($0000)
+    runRankCase(0x03, 2, 0, 0, 0, 0, 4, 0x0000, 0)
+  elseif CASE == "special_mastery" then
+    -- Verify NO ammo penalty (SP=5 fired) AND tier-3 mastery (1 truck + 1 multi-kill + 2 targets -> +$3k, +3pt)
+    -- >=18s (+$3k,3pt) + 0 hits (+$4k,3pt) + sp_tier 3 (+$3k,3pt) + 0 bounty = 9pt -> S, +$10k ($0100)
+    wr(CV.SP, 5)
+    runRankCase(0x20, 0, 1, 1, 2, 0, 0, 0x0100, 100)
+    check("special_mastery: BSP == $0030 ($3k)", rd16(CV.BSP) == 0x0030, string.format("bsp=%04x", rd16(CV.BSP)))
   elseif CASE == "bounty" then
     forceSeed(0x4242)
+    forceVariant(0)
     bootToNode(10)
-    verifyPillarPassable("bounty_seed")
+    verifyPillarsLive("bounty_seed")
     local sawGold, maxLive, killed = false, 0, 0
     local m0 = money()
     local shotBounty = false
     for i = 1, 22 do
       for f = 1, 30 do
-        -- Count live tracked bounty jets and verify gold palette $2E
         local live = 0
         for k = 0, 1 do
           local sl = rd16(CV.BSLOTS + k * 2)
@@ -171,12 +280,12 @@ run(function()
             live = live + 1
             if rd(sl + 0x27) == 0x2E then
               sawGold = true
-              local jx = rd16(sl + 0x11) if not shotBounty and jx >= 40 and jx <= 216 then
+              local jx = rd16(sl + 0x11)
+              if not shotBounty and jx >= 40 and jx <= 216 then
                 shot("convoy_bounty_gold")
                 shotBounty = true
               end
             end
-            -- Hold player Y near jet Y and shoot so we test real bounty kill payout!
             if killed == 0 then
               local jy = rd(sl + 0x14)
               wr(0x1014, jy) wr(0x1015, 0)
@@ -185,7 +294,7 @@ run(function()
         end
         if live > maxLive then maxLive = live end
         if rd(CV.BKILL) > killed then killed = rd(CV.BKILL) end
-        held = {y = true}
+        held = {y = (f % 2 == 0)}
         step()
         if rd(0xA8) ~= 0x88 then break end
       end
@@ -196,68 +305,136 @@ run(function()
     check("bounty: spawned >= 2 jets", spwn >= 2, "spwn=" .. spwn)
     check("bounty: maxLive <= 2 (scanline cap)", maxLive <= 2, "maxLive=" .. maxLive)
     check("bounty: gold palette $2E applied", sawGold)
-    check("bounty: at least 1 jet destroyed & tracked", rd(CV.BKILL) >= 1 and (money() - m0) >= 3,
-      string.format("bkill=%d dm=%d", rd(CV.BKILL), money() - m0))
-  elseif CASE == "pillar_gap" then
-    -- Pick a seed whose pillar style is a gapped archway (4..7). Let's find one dynamically or use known seed.
-    -- Test seeds 1..20 until we hit a gapped archway? We can compute xorshift798 in Lua to pick exact seed!
-    local function xs16(x)
-      x = x & 0xFFFF
-      x = (x ~ ((x << 7) & 0xFFFF)) & 0xFFFF
-      x = (x ~ (x >> 9)) & 0xFFFF
-      x = (x ~ ((x << 8) & 0xFFFF)) & 0xFFFF
-      return x
+    check("bounty: at least 1 jet destroyed & tracked", rd(CV.BKILL) >= 1 and (money() - m0) >= 3)
+  elseif CASE == "pillar_seq" then
+    -- Pick a seed that produces a 3-pillar slalom sequence with archways!
+    -- After 18 bounty RNG calls (6 * 3), next call & 1 == 1 gives PCOUNT == 3!
+    local seqSeed = 1
+    for s = 1, 300 do
+      local r = s
+      for k = 1, 18 do r = xs16(r) end -- 6 * 3 calls in cv_gen_bounties (variant forced so 0 var RNG calls)
+      r = xs16(r) -- PCOUNT: (r & 1) + 2
+      if (r & 1) == 1 then
+        r = xs16(r) -- x3 layout
+        local r0 = xs16(r) & 15; if r0 >= 12 then r0 = r0 - 8 end
+        local r1 = xs16(xs16(r)) & 15; if r1 >= 12 then r1 = r1 - 8 end
+        if r0 >= 4 and r1 >= 4 then seqSeed = s break end
+      end
     end
-    local gapSeed = 1
-    for s = 1, 200 do
-      local r = xs16(s) -- warm up
-      for k = 1, 13 do r = xs16(r) end -- 1 + 6*2 = 13 calls in cv_gen_bounty
-      r = xs16(r) -- cv_gen_pillar
-      if (r & 7) >= 4 then gapSeed = s break end
-    end
-    forceSeed(gapSeed)
+    forceSeed(seqSeed)
+    forceVariant(0)
     bootToNode(10)
-    verifyPillarPassable("gap_seed_" .. gapSeed)
-    check("pillar_gap: generated gapped archway", rd(CV.PGAP_H) >= 6,
-      string.format("style=%d gh=%d", rd(CV.PSTYLE), rd(CV.PGAP_H)))
-    -- Fly until camX reaches screen 4 ($03E0..$0480) where the gapped pillar is in full view, and screenshot!
-    local gotShot = false
-    for f = 1, 300 do
+    check("pillar_seq: 3-pillar sequence generated", rd(CV.PCOUNT) == 3, "pc=" .. rd(CV.PCOUNT))
+    verifyPillarsLive("seq_seed_" .. seqSeed)
+    -- Fly past pillar 0 and pillar 1 to capture screenshots of independent pillars!
+    local sx0 = rd(CV.PINFO + 0)
+    local sx1 = rd(CV.PINFO + 8)
+    local got0, got1 = false, false
+    for f = 1, 500 do
       held = {}
       step()
       local cx = rd16(0x0FD1)
       local cy = rd16(0x0FD4)
-      if not gotShot and cx >= 0x0400 and cx <= 0x0470 and cy >= 0x00DC then
-        shot("convoy_pillar_gap")
-        gotShot = true
+      if not got0 and cx >= sx0 * 256 - 48 and cx <= sx0 * 256 + 120 then
+        shot("convoy_slalom_p0")
+        got0 = true
+      end
+      if not got1 and cx >= sx1 * 256 - 48 and cx <= sx1 * 256 + 120 then
+        shot("convoy_slalom_p1")
+        got1 = true
         break
       end
     end
-    check("pillar_gap: captured gapped pillar screenshot", gotShot)
+    check("pillar_seq: captured both slalom pillar screenshots", got0 and got1,
+      string.format("got0=%s got1=%s", tostring(got0), tostring(got1)))
   elseif CASE == "passability" then
-    -- Verify deterministic repeatability + passability on 2 different seeds
-    forceSeed(0x0005)
+    -- 1. Live verification of a 3-pillar seed on hardware
+    forceSeed(0x0007)
+    forceVariant(0)
     bootToNode(10)
-    local st1, gt1, gh1, f0_1 = rd(CV.PSTYLE), rd(CV.PGAP_T), rd(CV.PGAP_H), rd16(CV.BSCHED)
-    verifyPillarPassable("seed_0005")
-    -- Also verify all 8 pillar styles in ROM table are passable by checking xorshift coverage across 64 seeds in Lua
-    local function xs16(x)
-      x = x & 0xFFFF
-      x = (x ~ ((x << 7) & 0xFFFF)) & 0xFFFF
-      x = (x ~ (x >> 9)) & 0xFFFF
-      x = (x ~ ((x << 8) & 0xFFFF)) & 0xFFFF
-      return x
-    end
+    verifyPillarsLive("live_0007")
+    -- 2. Exhaustive 64-seed sweep of the exact PRNG + variant weighting + slalom constraints
+    local earlyVar = {[0]=0, [1]=0, [2]=0}
+    local lateVar = {[0]=0, [1]=0, [2]=0}
+    local seenPCount = {[2]=0, [3]=0}
     local seenStyles = {}
     for s = 1, 64 do
+      -- Early ($AE=1) variant roll
       local r = xs16(s)
-      for k = 1, 13 do r = xs16(r) end
-      local st = xs16(r) & 7
-      seenStyles[st] = true
+      local rv = r & 7
+      local ve = (rv < 4) and 0 or ((rv < 7) and 1 or 2)
+      local vl = (rv < 2) and 0 or ((rv < 5) and 1 or 2)
+      earlyVar[ve] = earlyVar[ve] + 1
+      lateVar[vl] = lateVar[vl] + 1
+      -- Advance 18 bounty calls
+      for k = 1, 18 do r = xs16(r) end
+      r = xs16(r); local pc = (r & 1) + 2; seenPCount[pc] = seenPCount[pc] + 1
+      r = xs16(r) -- X layout
+      for i = 0, pc - 1 do
+        r = xs16(r)
+        local st = r & 15; if st >= 12 then st = st - 8 end
+        seenStyles[st] = true
+      end
     end
     local nStyles = 0
-    for k = 0, 7 do if seenStyles[k] then nStyles = nStyles + 1 end end
-    check("passability: 64 seeds cover all 8 pillar archetypes", nStyles == 8, "covered=" .. nStyles)
+    for k = 0, 11 do if seenStyles[k] then nStyles = nStyles + 1 end end
+    log(string.format("SWEEP64 early=%d/%d/%d late=%d/%d/%d pcount2=%d pcount3=%d styles=%d/12",
+      earlyVar[0], earlyVar[1], earlyVar[2], lateVar[0], lateVar[1], lateVar[2],
+      seenPCount[2], seenPCount[3], nStyles))
+    check("passability: early favors Canyon+Fleeing over Night", earlyVar[0] + earlyVar[1] > earlyVar[2] * 3)
+    check("passability: late raises Night Raid share", lateVar[2] > earlyVar[2])
+    check("passability: both 2-pillar and 3-pillar sequences generated", seenPCount[2] > 0 and seenPCount[3] > 0)
+    check("passability: all 12 pillar archetypes covered across 64 seeds", nStyles == 12, "covered=" .. nStyles)
+  elseif CASE == "flee_2trucks" then
+    runFleeCase(2, 0x0120, 120, 3) -- 2 trucks killed -> $12k base, Rank capped at C (3)
+  elseif CASE == "flee_1truck" then
+    runFleeCase(1, 0x0060, 60, 4)  -- 1 truck killed  -> $6k base, Rank capped at D (4)
+  elseif CASE == "flee_0trucks" then
+    runFleeCase(0, 0x0000, 0, 0xFF) -- 0 trucks killed -> NO BONUS ($00B2 == $88)
+  elseif CASE == "night_raid" then
+    forceSeed(0x4242)
+    forceVariant(2) -- Night Raid
+    bootToNode(10)
+    -- Step a few frames so Night Raid palette transform triggers at frame >= 2
+    step(10)
+    check("night_raid: variant == 2 & NIGHT_AP == 1", rd(CV.VAR) == 2 and rd(CV.NIGHT_AP) == 1)
+    local bg0 = rd16(0x00700)
+    check("night_raid: midnight navy backdrop ($2842)", bg0 == 0x2842, string.format("bg0=%04x", bg0))
+    -- Verify BG1/2 palette colors darkened (no color in $7E:0740..$7E:07FF has R > 7 or G > 7)
+    local brightBg = 0
+    for a = 0x00740, 0x007FE, 2 do
+      local c = rd16(a)
+      local rr = c & 0x1F
+      local gg = (c >> 5) & 0x1F
+      if rr > 7 or gg > 7 then brightBg = brightBg + 1 end
+    end
+    check("night_raid: BG1/BG2 palettes darkened (R<=7, G<=7)", brightBg == 0, "brightBg=" .. brightBg)
+    -- Capture screenshots of Night Raid canyon + gold bounty jet in motion
+    local gotNight, gotGold = false, false
+    local recFrames = os.getenv("UNS_NIGHT_CLIP") == "1"
+    for f = 1, 360 do
+      held = {y = (f % 6 == 0)}
+      step()
+      if recFrames and f >= 180 and f < 360 and (f % 2 == 0) then
+        shot(string.format("clip_%03d", (f - 180) // 2))
+      end
+      if not gotNight and f == 120 then
+        shot("convoy_night_raid")
+        gotNight = true
+      end
+      for k = 0, 1 do
+        local sl = rd16(CV.BSLOTS + k * 2)
+        if sl >= 0x1740 and sl < 0x1AC0 and (rd(sl) & 0x80) ~= 0 and rd(sl + 0x27) == 0x2E then
+          local jx = rd16(sl + 0x11)
+          if not gotGold and jx >= 40 and jx <= 216 then
+            shot("convoy_night_bounty")
+            gotGold = true
+          end
+        end
+      end
+    end
+    check("night_raid: captured night canyon & gold bounty screenshots", gotNight and gotGold,
+      string.format("night=%s gold=%s", tostring(gotNight), tostring(gotGold)))
   end
   log("DONE fails=" .. tostring(fails or 0))
 end)

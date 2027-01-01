@@ -36,9 +36,9 @@ run(function()
     vtext(0x4E0C, 8) .. " attr " .. hex(vattr(0x4E0C)))
   check("defaults: FIRE MODE normal", rd(FIRE) == 0, hex(rd(FIRE)))
   check("defaults: RUMBLE on (muted flag 0)", rd(RUM) == 0, hex(rd(RUM)))
-  check("defaults: INF CASH on", rd(CASH) == 0, hex(rd(CASH)))
-  check("INF CASH label and ON value aligned", vtext(CASHVRAM + 8, 8) == "INF CASH" and vtext(CASHVRAM + 19, 3) == "ON ",
-    vtext(CASHVRAM + 8, 8) .. " / " .. vtext(CASHVRAM + 19, 3))
+  check("defaults: INF CASH MID GAME", rd(CASH) == 0, hex(rd(CASH)))
+  check("INF CASH label and MID GAME value aligned", vtext(CASHVRAM + 8, 8) == "INF CASH" and vtext(CASHVRAM + 19, 8) == "MID GAME",
+    vtext(CASHVRAM + 8, 8) .. " / " .. vtext(CASHVRAM + 19, 8))
   check("EXIT remains on row 26", vtext(0x4F4E, 4) == "EXIT", vtext(0x4F4E, 4))
   check("defaults: VULCAN Y, S.WEAPON B, SP NEXT R, SP PREV L", rd16(0x0FFD7) == 0x0040 and rd16(0x0FFD9) == 0x0080 and rd16(0x0FFDB) == 0x1000 and rd16(SPPREV) == 0x2000, cfg())
   -- CONTROL PAD: down from GAME LEVEL to SP NEXT, then down = SP PREV
@@ -97,8 +97,8 @@ run(function()
     hex(rd(OROW)) .. " " .. hex(rd(OHL)))
   if not NORUMBLE then check("RUMBLE un-highlighted", vattr(0x4EF3) == 0x28) else check("FIRE MODE un-highlighted", vattr(0x4ED3) == 0x28) end
   shot("opt_row_infcash")
-  mv("right") check("INF CASH right -> OFF", rd(CASH) == 1 and vtext(CASHVRAM + 19, 3) == "OFF") shot("opt_infcash_off")
-  mv("left") check("INF CASH left -> ON", rd(CASH) == 0 and vtext(CASHVRAM + 19, 3) == "ON ")
+  mv("left") check("INF CASH left -> OFF", rd(CASH) == 1 and vtext(CASHVRAM + 19, 8) == "OFF     ") shot("opt_infcash_off")
+  mv("right") check("INF CASH right -> MID GAME", rd(CASH) == 0 and vtext(CASHVRAM + 19, 8) == "MID GAME")
   mv("up")
   check("up from INF CASH -> previous DX row", rd(OROW) == CASHROW - 1 and rd(OHL) == CASHROW and vattr(CASHVRAM + 19) == 0x28)
   mv("down")

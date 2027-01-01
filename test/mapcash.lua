@@ -93,7 +93,7 @@ run(function()
     local target = os.getenv("UNS_NORUMBLE") == "1" and 1 or 2
     for i = 0, target do press("down", 4, 30) end
     check("options: on INF CASH row", rd(0xF818) == target and rd(0xF819) == target + 1)
-    press("right", 4, 30)
+    press("left", 4, 30)          -- MID GAME -> OFF
     check("options: INF CASH off", rd(CASH) == 1)
     press("down", 4, 30) press("down", 4, 30) press("start", 4, 60) press("up", 4, 20)   -- CONVOY row, EXIT, leave
   end

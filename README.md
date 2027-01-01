@@ -11,7 +11,7 @@ the **DX extras** layer:
 - **DX options** on the OPTION MODE screen: a remappable **SP PREV** button-config
   row under SP NEXT (default L), **FIRE MODE** (NORMAL / TURBO / AUTO, default
   NORMAL) and **RUMBLE** (ON / OFF, default ON, only in the builds that have rumble);
-- **INF CASH**: an OPTION MODE toggle (default ON) that keeps money at the maximum
+- **INF CASH**: an OPTION MODE setting OFF, MID GAME or ALWAYS (default MID GAME) that keeps money at the maximum
   after the first four stages, the submarine and both roaming plane threats are cleared;
 - **overworld convoy destroy**: hold Select for 1 second on a supply truck on the
   world map to destroy it and collect the convoy clear bonus;
@@ -262,13 +262,16 @@ Both features are included in every build with the DX options layer, with or
 without rumble.
 
 **INF CASH** (OPTION MODE, under RUMBLE, or under FIRE MODE in builds without
-rumble; default **ON**): left/right switches it ON / OFF. When ON, money is set to
+rumble; default **MID GAME**): right cycles OFF -> MID GAME -> ALWAYS -> OFF, and left cycles the other way.
+In MID GAME, money is set to
 **$9,999,900** (BCD `$D9 $D8 $D7` = `09 99 99`, the largest amount the shop and
 HUD display) once the first four main stages (map slots 0, 1, 2, 6), both roaming
-plane threats (slots 7, 8) and the submarine (slot 9) are cleared. Money is topped
+plane threats (slots 7, 8) and the submarine (slot 9) are cleared. ALWAYS does the same from the start of the game, with no progress gate. Money is topped
 up on entering and while on the world map, on entering the shop, and after every
 shop purchase or sale. OFF leaves the stock economy unchanged. The flag
-`$7EF81F` (0 = ON, 1 = OFF) is initialized together with FIRE MODE and RUMBLE.
+`$7EF81F` (0 = MID GAME, the former ON; 1 = OFF; 2 = ALWAYS) and its signature
+`$7EF839` (`$A6`) are initialized together with FIRE MODE and RUMBLE. An invalid
+signature or value reads as MID GAME.
 Never active in attract/demo.
 
 **Overworld convoy destroy**: on the world map, hold **Select** for 60 game frames

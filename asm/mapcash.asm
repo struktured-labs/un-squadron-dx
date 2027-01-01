@@ -1,14 +1,16 @@
 ;; U.N. Squadron DX - mid-game INF CASH option and overworld quick convoy destroy.
 ;; Included by asm/lrsel.asm, so every DX options build (with or without rumble) has both features.
 ;;
-;; INF CASH: $7EF81F = 0 ON (default), 1 OFF. Once main slots 0, 1, 2, 6 are cleared (bit $02 clear, as $00:B1ED)
+;; INF CASH: $7EF81F = 0 MID GAME (default, former ON), 1 OFF, 2 ALWAYS (top-up from the start, no progress gate). Once main slots 0, 1, 2, 6 are cleared (bit $02 clear, as $00:B1ED)
 ;; and threats 7, 8, 9 are gone ($0F24+x = 0, as $00:B213), money $D7-$D9 (BCD, units of $100) is topped up to
 ;; $09 99 99 = $9,999,900, the largest value the shop ($00:BA1F) and HUD ($00:CC05) display.
 ;; Map convoy: hold SELECT 60 game frames on a selectable slot 10-13 -> award the stock stage-$09 clear bonus
 ;; ($81:9B79 + 18 = BCD $0200 = $20,000) and run the stock post-clear map transition $00:B1CE.
 ;; Free ROM: $84:FCD0-$84:FFFF (bank-04 tail fill), bank-0 trampolines $80:FE80-$80:FE9F.
 
-!CASH_OFF = $7EF81F
+!CASH_OFF = $7EF81F         ; 0 = MID GAME (former ON), 1 = OFF, 2 = ALWAYS
+!CASH_SIG = $7EF839         ; unused byte after the CONVOY option; cleared only by the cold-boot chain before mc_cold
+!CASH_SIGV = $A6
 !MC_CNT   = $7EF820         ; frames Select held; $FF = triggered, wait for release
 !MC_SLOT  = $7EF821
 !MC_SND   = $7EF822         ; explosion sound pending until the map is rebuilt
@@ -93,14 +95,21 @@ mc_cold:
     sta.l !CVOPT_SIG
     lda #$02
     sta.l !CVOPT            ; CONVOY default ENHANCED
+    lda #!CASH_SIGV
+    sta.l !CASH_SIG
     plp
     rtl
 
 ;; ---- money
 mc_cash:                    ; m8 x8, D = 0; preserves X and Y
-    lda.l !CASH_OFF
-    ora.b $A7
+    lda.b $A7
     bne .no
+    jsl cash_get
+    beq .gate
+    cmp #$02
+    beq .top                ; ALWAYS: no progress gate
+    rts                     ; OFF
+.gate:
     lda.l $7E0F24
     beq .no
     and #$02
@@ -121,6 +130,7 @@ mc_cash:                    ; m8 x8, D = 0; preserves X and Y
     ora.l $7E0F2C
     ora.l $7E0F2D
     bne .no
+.top:
     lda #$99
     sta.b $D7
     sta.b $D8
@@ -280,15 +290,8 @@ mc_toggle:                  ; A = 1 right / 2 left
     jml opt_toggle
 .convoy:                    ; leave A (1 right / 2 left) and P pushed: cvopt_toggle reads A at 2,s and pops both
     jml cvopt_toggle        ; bank $0A (bank 04 is full)
-.cash:
-    lda.l !CASH_OFF
-    eor #$01
-    and #$01
-    sta.l !CASH_OFF
-    plp
-    pla
-    ; redraw highlighted through the stock opt_hl
-    jml opt_hl
+.cash:                       ; A (1 right / 2 left) and P stay pushed for cash_toggle
+    jml cash_toggle
 
 mc_draw:                    ; replaces the start of opt_draw (JSR in bank $8D): A = attribute, X = row
     cpx #!CVOPTROW
@@ -318,16 +321,7 @@ mc_draw_ret:
     rtl
 
 mc_draw_cash:
-    sta.l !LR_T0
-    rep #$10
-    ldy.w #mc_vs_on
-    lda.l !CASH_OFF
-    and #$01
-    beq +
-    ldy.w #mc_vs_off
-+   jsr mc_put
-    ; return to the JSR caller in bank $8D
-    bra mc_draw_ret
+    jml cash_draw
 
 mc_labels:
     %mc_call(lr_labelfar)
@@ -390,10 +384,14 @@ mc_put:                     ; m8 x16, Y = string in this bank [vram lo, vram hi,
 
 mc_lbl:
     dw !CASHVRAM+8 : db 8 : db "INF CASH"
-mc_vs_on:
-    dw !CASHVRAM+19 : db 3 : db "ON "
+mc_vs_mid:
+    dw !CASHVRAM+19 : db 8 : db "MID GAME"
 mc_vs_off:
-    dw !CASHVRAM+19 : db 3 : db "OFF"
+    dw !CASHVRAM+19 : db 8 : db "OFF     "
+mc_vs_always:
+    dw !CASHVRAM+19 : db 8 : db "ALWAYS  "
+mc_cash_str:
+    dw mc_vs_mid, mc_vs_off, mc_vs_always
 mc_cv_lbl:
     dw !CVOPTVRAM+8 : db 6 : db "CONVOY"
 mc_cv_str:
@@ -474,3 +472,61 @@ cvopt_draw:
 cvopt_end:
     assert cvopt_end <= $8AFFE8, "convoy option code overflows bank 0A"
 print "convoy option: $8A:FF80-", hex(cvopt_end)
+
+;; ---- INF CASH three-value option code, $9D:F600-$9D:FFFF (unused Capcom tail pad, duplicate of the $9F pad)
+org $9DF600
+    assert read4($1DF600) == $184AD380 && read4($1DFFFC) == $E9E821D9, "inf cash: $9D:F600 is not free"
+;; A = 0 MID GAME / 1 OFF / 2 ALWAYS. Invalid signature or value -> MID GAME. m8; preserves X/Y.
+cash_get:
+    lda.l !CASH_SIG
+    cmp #!CASH_SIGV
+    bne .mid
+    lda.l !CASH_OFF
+    cmp #$03
+    bcc .ok
+.mid:
+    lda #$00
+.ok:
+    and #$FF             ; return Z reflecting A (CMP above changed the flags)
+    rtl
+
+;; entered by JML from mc_toggle with A and P pushed (A = 1 right / 2 left), m8 x8
+;; right cycles OFF -> MID GAME -> ALWAYS -> OFF; left cycles the other way
+cash_toggle:
+    lda 2,s
+    pha
+    jsl cash_get
+    tax
+    pla
+    cmp #$02
+    beq .left
+    lda.l cash_right,x
+    bra .store
+.left:
+    lda.l cash_left,x
+.store:
+    sta.l !CASH_OFF
+    lda #!CASH_SIGV
+    sta.l !CASH_SIG
+    plp
+    pla
+    jml opt_hl
+cash_right: db 2, 0, 1      ; from MID GAME -> ALWAYS, OFF -> MID GAME, ALWAYS -> OFF
+cash_left:  db 1, 2, 0      ; from MID GAME -> OFF, OFF -> ALWAYS, ALWAYS -> MID GAME
+
+;; entered by JML from mc_draw_cash: A = attribute, X = row
+cash_draw:
+    sta.l !LR_T0
+    jsl cash_get
+    rep #$30
+    and #$00FF
+    asl
+    tax
+    lda.l mc_cash_str,x
+    tay
+    sep #$20
+    jsl mc_put_rtl
+    jml mc_draw_ret
+cash_end:
+    assert cash_end <= $9E0000, "inf cash code overflows bank 1D"
+print "inf cash option: $9D:F600-", hex(cash_end)

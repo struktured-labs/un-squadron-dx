@@ -27,6 +27,14 @@ for rt in R G; do
   for m in on off; do job $rt/rumble-$m $rom test/rumble_option.lua UNS_RUMBLE=$m UNS_BOT=heavy; done
   for m in 0 1 2; do job $rt/firedemo-$m $rom test/firemode.lua UNS_DEMO=$m; done
 done
+# INF CASH three-value option: OFF / MID GAME (default) / ALWAYS
+for rt in R G; do
+  rom=${!rt}
+  job $rt/infcash-menu $rom test/infcash.lua UNS_CASE=menu UNS_RAM=Random
+  for c in always garbage off; do job $rt/infcash-$c $rom test/infcash.lua UNS_CASE=$c; done
+done
+job N/infcash-menu build/un-squadron-fastrom-opt.sfc test/infcash.lua UNS_CASE=menu UNS_NORUMBLE=1 UNS_RAM=AllOnes
+job N/infcash-always build/un-squadron-fastrom-opt.sfc test/infcash.lua UNS_CASE=always UNS_NORUMBLE=1
 job R/rumble-death $R test/rumble.lua UNS_SCENARIO=death
 job R/perf $R test/perf.lua
 job G/boot-gamer $G test/boot_gamer.lua

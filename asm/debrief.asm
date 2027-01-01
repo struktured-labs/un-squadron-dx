@@ -14,6 +14,10 @@ lorom
 !DHITS     = $7EF82C        ; player hit count this stage (sat $FF)
 !DGRADE    = $7EF82D        ; computed grade index: 0=S, 1=A, 2=B, 3=C, 4=D
 !DBUF      = $7EF840        ; 256-byte composed script buffer
+!CV_SIG    = $7EF940        ; $C5 when convoy overhaul active
+!CV_VAR    = $7EF949        ; convoy variant 0..4
+!CV_LEGIT  = $7EF94E        ; 1 if legit convoy clear (0 on skip or poked test)
+!CV_RANK   = $7EF94F        ; convoy rank 0..4 (S..D)
 
 ;; Capture prior quips.asm JSL targets before overwriting so we chain cleanly with zero hardcoded addresses.
 !PREV_COLD  = read3($008A5E)
@@ -370,7 +374,25 @@ debrief_compose:
 .gr_s:
     lda #$00
 .gr_store:
+    pha
+    lda.l $7E00AF
+    cmp #$09
+    bne .gr_use_stock
+    lda.l !CV_SIG
+    cmp #$C5
+    bne .gr_use_stock
+    lda.l !CV_LEGIT
+    beq .gr_use_stock
+    lda.l !CV_RANK
+    cmp #$05
+    bcs .gr_use_stock
     sta.l !DGRADE
+    pla
+    bra .gr_done
+.gr_use_stock:
+    pla
+    sta.l !DGRADE
+.gr_done:
 
     ;; 2. Copy static header + grade letter + main box header ($FF-terminated)
     ldx #$00
@@ -426,7 +448,7 @@ debrief_compose:
     cmp #$02
     beq .mod_em_greg
     lda #$05                ; early Shin
-    bra .mod_pick
+    jmp .mod_pick
 .mod_em_greg:
     lda #$08                ; early Greg
     bra .mod_pick
@@ -460,6 +482,40 @@ debrief_compose:
     lda #$02                ; late Mickey Tomcat
     bra .mod_pick
 .mod_convoy:
+    lda.l !CV_SIG
+    cmp #$C5
+    bne .mc_stock
+    lda.l !CV_LEGIT
+    beq .mc_stock
+    lda.l !CV_RANK
+    cmp #$05
+    bcs .mc_stock
+    lda.l !CV_VAR
+    cmp #$05
+    bcc .mc_vok
+    lda #$00
+.mc_vok:
+    asl a
+    pha
+    lda.l !CV_RANK
+    cmp #$03
+    bcc .mc_hi
+    pla : inc a : bra .mc_go
+.mc_hi:
+    pla
+.mc_go:
+    asl a
+    tay
+    rep #$20
+    lda db_cv_ptrs,y
+    sta $00
+    sep #$20
+    lda #$9F
+    sta $02
+    jsr db_append
+    jsr db_sep
+    bra .blk3
+.mc_stock:
     lda #$00                ; convoy
 .mod_pick:
     tay
@@ -475,6 +531,7 @@ debrief_compose:
     jsr db_append
     jsr db_sep
 
+.blk3:
     ;; 5. Append Block 3: McCoy shop modifier
     lda.l !DBUY_HI
     cmp #$03
@@ -578,6 +635,21 @@ db_m7: db "Keep it sharp, Simon./Airframes cost gold.", $00
 
 db_m8: db "Steady work, Gates./Results earn pay.", $00
 db_s3: db "McCoy's tab logged./Fair spend for war.", $00
+
+
+db_cv_ptrs:
+    dw db_cv0h, db_cv0l, db_cv1h, db_cv1l, db_cv2h, db_cv2l, db_cv3h, db_cv3l, db_cv4h, db_cv4l
+
+db_cv0h: db "Canyon convoy erased./Textbook strike run.", $00
+db_cv0l: db "Canyon run was rough./Watch the rock walls.", $00
+db_cv1h: db "Runners cut off fast./Clean intercept work.", $00
+db_cv1l: db "Trucks slipped away./Hit faster next time.", $00
+db_cv2h: db "Sharp night raid./Instruments held true.", $00
+db_cv2l: db "Dark canyon bit back./Trust your radar.", $00
+db_cv3h: db "Gunship escort down./Bold flying, pilot.", $00
+db_cv3l: db "That escort pressed/you hard. Stay alert.", $00
+db_cv4h: db "Air transports downed./Skies stay Aslan's.", $00
+db_cv4l: db "Air convoy gave you/trouble. Lead targets.", $00
 
 debrief_end:
     assert debrief_end <= $A00000, "debrief: bank 9F overflow"

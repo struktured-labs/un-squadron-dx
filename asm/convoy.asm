@@ -10,12 +10,12 @@ lorom
 
 ;; ================= WRAM ($7EF940-$7EF9EF, disjoint from rumble/lrsel/cargoskip/quips/mccoy/debrief) =================
 !CV_SIG      = $7EF940      ; $C5 signature (guards power-on WRAM garbage)
-!CV_VER      = $7EF941      ; $02 struct version (Phase 2)
+!CV_VER      = $7EF941      ; $03 struct version (Phase 3)
 !CV_SEED     = $7EF942      ; 16-bit active seed for this EX run
 !CV_RNG      = $7EF944      ; 16-bit xorshift798 PRNG state
 !CV_FORCE    = $7EF946      ; $A5 = use !CV_FSEED instead of live entropy
 !CV_FSEED    = $7EF947      ; 16-bit forced seed
-!CV_VAR      = $7EF949      ; active variant: 0=Canyon Run, 1=Fleeing Convoy, 2=Night Raid
+!CV_VAR      = $7EF949      ; active variant: 0=Canyon, 1=Fleeing, 2=Night, 3=Escort, 4=Air
 !CV_HITS     = $7EF94A      ; player hits taken in EX (sat $FF)
 !CV_SP       = $7EF94B      ; special weapons fired in EX (sat $FF)
 !CV_BKILL    = $7EF94C      ; bounty jets destroyed in EX
@@ -62,6 +62,11 @@ lorom
 !CV_SLOT_OFF = $7EF9AD      ; loop scratch: slot * 8
 !CV_BASE_M   = $7EF9AE      ; 16-bit BCD base money ($0200, $0120, or $0060)
 !CV_BGMAP    = $7EF9B0      ; 64-byte writable WRAM copy of EX BG1 screen map ($7EF9B0-$7EF9EF)
+!CV_ESC_INIT = $7EF9F0      ; 1 once Escorted Convoy gunship spawned
+!CV_ESC_KILL = $7EF9F1      ; 1 if Escort gunship destroyed (+$3k, +2 rank pts)
+!CV_AIR_INIT = $7EF9F2      ; 1 once Air Convoy transports transformed
+!CV_BESC     = $7EF9F3      ; 16-bit BCD escort-kill bonus ($0000 or $0030)
+!CV_SAKI_ST  = $7EF9F5      ; pre-mission Saki callout state: 0=pending, 1=shown, 2=cleared
 
 ;; Capture existing hook targets BEFORE overwriting
 !PREV_COLD = read3($008A5E)
@@ -174,12 +179,12 @@ cv_cold:
     cmp #$C5
     bne .wipe
     lda.l !CV_VER
-    cmp #$02
+    cmp #$03
     beq .done
 .wipe:
     lda #$C5
     sta.l !CV_SIG
-    lda #$02
+    lda #$03
     sta.l !CV_VER
     lda #$00
     ldx #$02
@@ -197,7 +202,7 @@ cv_cold:
     sta.l $7EF940,x
 .skip_f:
     inx
-    cpx #$B0
+    cpx #$B6
     bne .clr
     lda #$FF
     sta.l !CV_RANK
@@ -329,7 +334,7 @@ cv_stage_init:
     cmp #$A5
     bne .pick_var
     lda.l !CV_FVAR
-    cmp #$03
+    cmp #$05
     bcc .var_ok
     lda #$00
     bra .var_ok
@@ -349,12 +354,21 @@ cv_stage_init:
     bcc .v_flee
     bra .v_night
 .late_var:
-    ;; Later campaign ($AE >= 4): 0..1 -> Canyon (25%), 2..4 -> Fleeing (37.5%), 5..7 -> Night (37.5%)
+    ;; Later campaign ($AE >= 4): 0 -> Canyon (12.5%), 1 -> Fleeing (12.5%),
+    ;;   2..3 -> Night (25%), 4..5 -> Escort (25%), 6..7 -> Air (25%)
     lda.l !CV_TMP0
-    cmp #$02
-    bcc .v_canyon
-    cmp #$05
-    bcc .v_flee
+    beq .v_canyon
+    cmp #$01
+    beq .v_flee
+    cmp #$04
+    bcc .v_night
+    cmp #$06
+    bcc .v_escort
+    lda #$04                ; Air Convoy
+    bra .var_ok
+.v_escort:
+    lda #$03                ; Escorted Convoy
+    bra .var_ok
 .v_night:
     lda #$02
     bra .var_ok
@@ -507,6 +521,17 @@ cv_gen_pillars:
 .style_loop:
     jsr cv_rand16
     sep #$20
+    pha
+    lda.l !CV_VAR
+    cmp #$04                ; Air Convoy: low ground ridges only (style 0 or 3 -> 160px open sky)
+    bne .not_air_st
+    pla
+    and #$01
+    beq .st_ok
+    lda #$03
+    bra .st_ok
+.not_air_st:
+    pla
     and #$0F                ; 0..15 -> 0..11 (bias 12..15 -> archways 4..7)
     cmp #$0C
     bcc .st_ok
@@ -805,6 +830,9 @@ cv_ex_tick:
     jsr cv_apply_night_pal
 .not_night:
 
+    ;; Pre-mission Saki radio callout (draw at frame 6, clear at frame 165)
+    jsr cv_saki_callout
+
     ;; Fleeing Convoy: accelerate trucks rightward and check offscreen escape
     sep #$20
     lda.l !CV_VAR
@@ -812,6 +840,22 @@ cv_ex_tick:
     bne .not_flee
     jsr cv_flee_tick
 .not_flee:
+
+    ;; Escorted Convoy (variant 3): spawn & patrol mini-boss gunship
+    sep #$20
+    lda.l !CV_VAR
+    cmp #$03
+    bne .not_esc
+    jsr cv_escort_tick
+.not_esc:
+
+    ;; Air Convoy (variant 4): airborne transport formation replacing ground trucks
+    sep #$20
+    lda.l !CV_VAR
+    cmp #$04
+    bne .not_air
+    jsr cv_air_tick
+.not_air:
 
     ;; Maintain 2 tracked bounty jet slots: free dead ones & apply gold palette ($2E = pal 7)
     sep #$30
@@ -884,6 +928,16 @@ cv_ex_tick:
     lda.l !CV_PSEQ
     inc a
     sta.l !CV_PSEQ
+    lda.l !CV_VAR
+    cmp #$03
+    bne .cap2
+    lda.l !CV_ESC_KILL
+    bne .cap2
+    lda.l !CV_TMP2
+    cmp #1                  ; cap 1 live bounty jet while escort gunship is alive
+    bcc .cap_ok
+    jmp .tick_done
+.cap2:
     lda.l !CV_TMP2
     cmp #2
     bcc .cap_ok
@@ -894,7 +948,7 @@ cv_ex_tick:
     lda.l !CV_BSCHED+3,x
     sta.l !CV_TMP1          ; side
     rep #$30
-    ldx #$1740
+    ldx #$1780
 .find_slot:
     sep #$20
     lda.l $7E0000,x
@@ -1333,6 +1387,22 @@ cv_results:
     and #$00FF
     sta.l !CV_BJET
 
+    ;; ---- 4b. Escort gunship kill bonus (+$3000 = $0030 BCD, +2 rank pts) ----
+    sep #$20
+    lda.l !CV_ESC_KILL
+    beq .no_esc_b
+    lda.l !CV_TMP0
+    clc : adc #$02
+    sta.l !CV_TMP0
+    rep #$20
+    lda #$0030
+    sta.l !CV_BESC
+    bra .do_sum
+.no_esc_b:
+    rep #$20
+    lda #$0000
+    sta.l !CV_BESC
+.do_sum:
     ;; ---- 5. Sum BCD bonus -> !CV_BTOT, add to $0F06 and $0F04 ----
     rep #$20
     sed
@@ -1341,6 +1411,7 @@ cv_results:
     adc.l !CV_BHIT
     adc.l !CV_BSP
     adc.l !CV_BJET
+    adc.l !CV_BESC
     sta.l !CV_BTOT
     clc
     adc $0F06
@@ -1512,5 +1583,417 @@ cv_cargo_dec:
     lda #$00
 .not_zero:
     rtl
+
+
+
+;; ================= Phase 3: Saki Pre-Mission Callout, Escorted Convoy & Air Convoy =================
+
+;; 16-entry signed sine table (amplitude +-16 px)
+cv_sin16:
+    db   0,   6,  11,  15,  16,  15,  11,   6
+    db   0,  -6, -11, -15, -16, -15, -11,  -6
+
+;; 28-char Saki pre-mission radio callouts (5 variants, 28 bytes each = 140 bytes)
+cv_saki_lines:
+    db "SAKI! HIT THE CANYON CONVOY."  ; 0: Canyon Run
+    db "SAKI! CUT OFF FLEEING TRUCKS"  ; 1: Fleeing Convoy
+    db "SAKI! NIGHT RAID. STAY SHARP"  ; 2: Night Raid
+    db "SAKI! GUNSHIP ESCORT. HIGH! "  ; 3: Escorted Convoy
+    db "SAKI! AIR CONVOY. INTERCEPT!"  ; 4: Air Convoy
+
+cv_saki_offs:
+    db 0, 28, 56, 84, 112
+
+;; ---- Pre-mission Saki one-line radio callout on BG3 ($4E42 = row 18, col 2) ----
+;; Drawn at frame 80 (well after stage fade-in/READY) and cleared at frame 240 (~2.7s display).
+cv_saki_callout:
+    sep #$30
+    lda.l !CV_SAKI_ST
+    cmp #$02
+    bcc +
+    rts
++
+    cmp #$01
+    beq .sk_chk_clr
+    rep #$20
+    lda.l !CV_FRAME
+    cmp #$0050
+    bcs +
+    sep #$30
+    rts
++
+    sep #$30
+    lda.l $7E006E
+    cmp #$B0
+    bcc +
+    rts
++
+    tax
+    lda #$80 : sta.l $7E0400,x : inx
+    lda #$42 : sta.l $7E0400,x : inx   ; VRAM $4E42 (row 18, col 2)
+    lda #$4E : sta.l $7E0400,x : inx
+    lda #56  : sta.l $7E0400,x : inx
+    lda.l !CV_VAR
+    cmp #$05
+    bcc .sk_vok
+    lda #$00
+.sk_vok:
+    tay
+    lda.w cv_saki_offs,y
+    tay
+    lda #28
+    sta.l !CV_TMP0
+.sk_lp:
+    lda.w cv_saki_lines,y
+    sta.l $7E0400,x : inx
+    lda #$24 : sta.l $7E0400,x : inx
+    iny
+    lda.l !CV_TMP0
+    dec a
+    sta.l !CV_TMP0
+    bne .sk_lp
+    txa
+    sta.l $7E006E
+    lda #$01
+    sta.l !CV_SAKI_ST
+    rts
+.sk_chk_clr:
+    rep #$20
+    lda.l !CV_FRAME
+    cmp #$00F0
+    bcs +
+    sep #$30
+    rts
++
+    sep #$30
+    lda.l $7E006E
+    cmp #$B0
+    bcc +
+    rts
++
+    tax
+    lda #$80 : sta.l $7E0400,x : inx
+    lda #$42 : sta.l $7E0400,x : inx
+    lda #$4E : sta.l $7E0400,x : inx
+    lda #56  : sta.l $7E0400,x : inx
+    ldy #28
+.sk_cl:
+    lda #$20 : sta.l $7E0400,x : inx
+    lda #$20 : sta.l $7E0400,x : inx
+    dey
+    bne .sk_cl
+    txa
+    sta.l $7E006E
+    lda #$02
+    sta.l !CV_SAKI_ST
+    rts
+
+;; ---- Escorted Convoy (variant 3): mini-boss gunship in enemy slot $1740 ----
+;; State machine in !CV_ESC_INIT: 0=pending, 1=spawned via $82:CCF7, 2=hijacked & patrolling
+cv_escort_tick:
+    sep #$30
+    lda.l !CV_ESC_KILL
+    beq +
+    rts
++
+    lda.l !CV_ESC_INIT
+    cmp #$02
+    bne +
+    jmp .esc_patrol
++
+    cmp #$01
+    beq .esc_hijack
+
+    ;; State 0: spawn at frame 24 using stock $82:CCF7 (guaranteed crisp EX aircraft sprite!)
+    rep #$20
+    lda.l !CV_FRAME
+    cmp #$0018
+    bcs +
+    sep #$30
+    rts
++
+    rep #$30
+    ldx #$1740
+    lda #$0000
+    ldy #$0020
+.ez:
+    sta.l $7E0000,x
+    inx : inx
+    dey
+    bne .ez
+    sep #$20
+    lda #$80 : sta.l $7E1740
+    lda #$F7 : sta.l $7E1741
+    lda #$CC : sta.l $7E1742
+    lda #$02 : sta.l $7E1743
+    lda #76  : sta.l $7E1754
+    lda #$00 : sta.l $7E1755
+    lda #$00 : sta.l $7E1770
+    lda #$01 : sta.l !CV_ESC_INIT
+    sep #$30
+    rts
+
+    ;; State 1: wait for $82:CCF7 init to complete, then convert to 16-HP mini-boss!
+    ;; Keep stock $82:CCF7 hit handler (+$04..$06) & hitbox intact (guaranteed multi-HP + SFX + explosion)!
+.esc_hijack:
+    sep #$20
+    lda.l $7E1741
+    cmp #$F7
+    bne +
+    rts
++
+    lda #$C8 : sta.l $7E1740        ; active + player-shot collidable
+    lda #$64 : sta.l $7E1741        ; $84:C764 on-screen draw handler
+    lda #$C7 : sta.l $7E1742
+    lda #$04 : sta.l $7E1743
+    lda #16  : sta.l $7E1748        ; 16 HP mini-boss gunship (fair within 43s on Gamer)
+    lda #$2A : sta.l $7E1767        ; steel/crimson boss palette
+    lda #$02 : sta.l !CV_ESC_INIT
+
+.esc_patrol:
+    sep #$20
+    lda.l $7E1740
+    bpl .esc_killed
+    lda.l $7E1741
+    cmp #$64
+    bne .esc_killed
+
+    ;; Smooth figure-8 hover patrol: X = 184 + sin(frame>>3), Y = 76 + sin(frame>>2)*2
+    rep #$20
+    lda.l !CV_FRAME
+    lsr #3
+    and #$000F
+    sep #$30
+    tax
+    lda.w cv_sin16,x
+    rep #$20
+    and #$00FF
+    bit #$0080
+    beq .xp
+    ora #$FF00
+.xp:
+    clc : adc #$00B8
+    sta.l $7E1751
+
+    lda.l !CV_FRAME
+    lsr #2
+    and #$000F
+    sep #$30
+    tax
+    lda.w cv_sin16,x
+    rep #$20
+    and #$00FF
+    bit #$0080
+    beq .yp
+    ora #$FF00
+.yp:
+    asl a
+    clc : adc #$004C
+    sta.l $7E1754
+    sep #$30
+    rts
+
+.esc_killed:
+    sep #$30
+    lda #$01
+    sta.l !CV_ESC_KILL
+    lda.l !CV_SP_WIN
+    beq .esc_done
+    lda.l !CV_SP_TARGS
+    cmp #$FF
+    beq .esc_mk
+    inc a
+    sta.l !CV_SP_TARGS
+.esc_mk:
+    lda.l !CV_SP_SHK
+    inc a
+    sta.l !CV_SP_SHK
+    cmp #$02
+    bne .esc_done
+    lda.l !CV_SP_MULTI
+    cmp #$FF
+    beq .esc_done
+    inc a
+    sta.l !CV_SP_MULTI
+.esc_done:
+    rts
+
+;; ---- Air Convoy (variant 4): 3 airborne transports in $1500/$1540/$1580 via stock $82:CCF7 ----
+;; State machine in !CV_AIR_INIT: 0=pending, 1=spawned via $82:CCF7, 2=hijacked & flying formation
+cv_air_bx: dw 148, 184, 220
+cv_air_by: dw  60,  94, 128
+
+cv_air_tick:
+    sep #$30
+    lda.l !CV_AIR_INIT
+    cmp #$02
+    bne +
+    jmp .air_move
++
+    cmp #$01
+    bne +
+    jmp .air_hijack
++
+
+    ;; State 0: at frame 2, despawn turrets ($16C0/$1700) and init $1500/$1540/$1580 via $82:CCF7
+    rep #$20
+    lda.l !CV_FRAME
+    cmp #$0002
+    bcs +
+    sep #$30
+    rts
++
+    sep #$20
+    lda #$00
+    sta.l $7E16C0
+    sta.l $7E1700
+
+    lda #$00
+    sta.l !CV_SLOT_I
+.air_sp_lp:
+    sep #$30
+    lda.l !CV_SLOT_I
+    rep #$30
+    and #$00FF
+    asl #6
+    clc : adc #$1500
+    tax
+    lda #$0000
+    ldy #$0020
+.az:
+    sta.l $7E0000,x
+    inx : inx
+    dey
+    bne .az
+    txa : sec : sbc #$0040 : tax
+    sep #$20
+    lda #$80 : sta.l $7E0000,x
+    lda #$F7 : sta.l $7E0001,x
+    lda #$CC : sta.l $7E0002,x
+    lda #$02 : sta.l $7E0003,x
+    lda #80  : sta.l $7E0014,x
+    lda #$00 : sta.l $7E0030,x
+    sep #$30
+    lda.l !CV_SLOT_I
+    inc a
+    sta.l !CV_SLOT_I
+    cmp #$03
+    bcc .air_sp_lp
+
+    lda #$01
+    sta.l !CV_AIR_INIT
+    rts
+
+    ;; State 1: wait for $82:CCF7 init to finish on slot 0, then convert all 3 to 10-HP air transports!
+.air_hijack:
+    sep #$20
+    lda.l $7E1501
+    cmp #$F7
+    bne +
+    rts
++
+    lda #$00
+    sta.l !CV_SLOT_I
+.ah_lp:
+    sep #$30
+    lda.l !CV_SLOT_I
+    rep #$30
+    and #$00FF
+    asl #6
+    clc : adc #$1500
+    tax
+    sep #$20
+    lda #$C8 : sta.l $7E0000,x      ; active + collidable
+    lda #$64 : sta.l $7E0001,x      ; $84:C764 draw handler
+    lda #$C7 : sta.l $7E0002,x
+    lda #$04 : sta.l $7E0003,x
+    lda #$73 : sta.l $7E0004,x      ; $84:C773 stock truck damage/kill-dec ($14F0)!
+    lda #$C7 : sta.l $7E0005,x
+    lda #$04 : sta.l $7E0006,x
+    lda #10  : sta.l $7E0008,x      ; 10 HP airborne transport
+    lda #$26 : sta.l $7E0027,x      ; military teal/silver transport palette
+    sep #$30
+    lda.l !CV_SLOT_I
+    inc a
+    sta.l !CV_SLOT_I
+    cmp #$03
+    bcc .ah_lp
+
+    lda #$02
+    sta.l !CV_AIR_INIT
+
+.air_move:
+    sep #$30
+    lda #$00
+    sta.l !CV_SLOT_I
+.am_lp:
+    sep #$30
+    lda.l !CV_SLOT_I
+    rep #$30
+    and #$00FF
+    asl a
+    tay
+    lda.l !CV_SLOT_I
+    and #$00FF
+    asl #6
+    clc : adc #$1500
+    tax
+
+    sep #$20
+    lda.l $7E0000,x
+    bpl .am_next
+    lda.l $7E0001,x
+    cmp #$64
+    bne .am_next
+
+    rep #$20
+    lda.l !CV_FRAME
+    lsr #3
+    clc : adc.l !CV_SLOT_I
+    and #$000F
+    phx
+    tax
+    sep #$20
+    lda.w cv_sin16,x
+    rep #$20
+    and #$00FF
+    bit #$0080
+    beq .axp
+    ora #$FF00
+.axp:
+    clc : adc.w cv_air_bx,y
+    plx
+    sta.l $7E0011,x
+
+    rep #$20
+    lda.l !CV_FRAME
+    lsr #2
+    clc : adc.l !CV_SLOT_I
+    clc : adc.l !CV_SLOT_I
+    and #$000F
+    phx
+    tax
+    sep #$20
+    lda.w cv_sin16,x
+    rep #$20
+    and #$00FF
+    bit #$0080
+    beq .ayp
+    ora #$FF00
+.ayp:
+    clc : adc.w cv_air_by,y
+    plx
+    sta.l $7E0014,x
+
+.am_next:
+    sep #$30
+    lda.l !CV_SLOT_I
+    inc a
+    sta.l !CV_SLOT_I
+    cmp #$03
+    bcs +
+    jmp .am_lp
++
+    rts
 
 print "convoy: bankA0 $A0:8000-", hex(pc())

@@ -68,6 +68,54 @@ lorom
 !CV_BESC     = $7EF9F3      ; 16-bit BCD escort-kill bonus ($0000 or $0030)
 !CV_SAKI_ST  = $7EF9F5      ; pre-mission Saki callout state: 0=pending, 1=shown, 2=cleared
 
+;; Convoy Economy fields ($7EF9F6-$7EF9FF)
+!CV_RESUP    = $7EF9F6      ; 1 = Enemy Resupplied active for next non-EX stage, 0 = normal
+!CV_MAP_ROLL = $7EF9F7      ; last overworld map convoy appearance roll byte (0..255)
+!CV_MAP_OK   = $7EF9F8      ; last map roll outcome: 1 = convoy appeared, 0 = withheld
+!CV_TRK_FCD  = $7EF9F9      ; cargo truck aimed-shot fire cooldown (frames)
+!CV_RESUP_C  = $7EF9FA      ; cumulative Enemy Resupplied triggers (sat $FF)
+!CV_ESC_FCD  = $7EF9FB      ; escort gunship aimed-shot fire cooldown (frames)
+!CV_BRANK    = $7EF9FC      ; 16-bit BCD rank-tier bonus ($7EF9FC-$7EF9FD)
+!CV_RESWAS   = $7EF9FE      ; 1 if just-cleared non-EX stage was resupplied (for Saki debrief)
+!CV_TRK_NXT  = $7EF9FF      ; rotating truck index (0..2) for aimed anti-air shots
+
+;; ================= Convoy Economy Tunables (ENHANCED mode only) =================
+;; Map convoy appearance probability (0..255 threshold; convoy spawns iff rand8 < threshold)
+!CV_APP_EARLY    = 192      ; $AE < 3  (early campaign): 192/256 = 75.0%
+!CV_APP_MID      = 154      ; $AE 3..5 (mid campaign):   154/256 = 60.2%
+!CV_APP_LATE     = 115      ; $AE >= 6 (late campaign):  115/256 = 44.9%
+
+;; EX stage clock (BCD seconds; stock/SKIP/STANDARD = $43 = 43.00s)
+!CV_EX_CLOCK     = $35      ; 35.00s tighter clock in ENHANCED
+
+;; EX lethality (ENHANCED only; dying in EX costs a real life via $84:E1EE -> $00:D4BB -> dec $F4)
+!CV_EX_EXTRA_DMG = 2        ; extra HP subtracted per hit in EX (reaches DANGER in 2-3 hits)
+!CV_TURRET_ACCEL = 1        ; frame mask: every (mask+1)=2 frames, dec turret cooldown extra 1 (~50% faster)
+!CV_TRK_FIRE_CD  = 55       ; frames between live cargo truck aimed anti-air shots (~0.92s)
+!CV_ESC_FIRE_CD  = 38       ; frames between Escort gunship aimed shots (~0.63s)
+!CV_BULLET_SPD   = $0120    ; initial speed of truck/escort aimed bullets (stock turret = $0100)
+
+;; Enemy Resupplied penalty (next non-EX stage after missed/escaped/timed-out/skipped convoy)
+!CV_RESUP_HP_SH  = 2        ; enemy HP boost = hp + max(1, hp >> 2) (+25% HP, min +1, cap $FF)
+!CV_RESUP_DMG    = 1        ; +1 enemy collision/bullet damage (cap $0F)
+
+;; High-rank payout bonuses (BCD $100 units, multiples of $0010 = $1,000)
+!CV_BRANK_S      = $0150    ; +$15,000 extra for S rank
+!CV_BRANK_A      = $0100    ; +$10,000 extra for A rank
+!CV_BRANK_B      = $0040    ; +$4,000  extra for B rank
+!CV_BRANK_C      = $0000    ; +$0      for C rank
+!CV_BRANK_D      = $0000    ; +$0      for D rank
+
+;; Time bonus thresholds for 35s clock (BCD seconds remaining) & payouts (BCD $100 units)
+!CV_T4_SEC       = $20      ; >= 20s left (cleared in <=15s) -> +4 rank pts, $6,000
+!CV_T3_SEC       = $14      ; >= 14s left                    -> +3 rank pts, $4,000
+!CV_T2_SEC       = $08      ; >= 8s left                     -> +2 rank pts, $2,000
+!CV_T1_SEC       = $03      ; >= 3s left                     -> +1 rank pt,  $1,000
+!CV_T4_PAY       = $0060
+!CV_T3_PAY       = $0040
+!CV_T2_PAY       = $0020
+!CV_T1_PAY       = $0010
+
 ;; CONVOY option (OPTION MODE row, stored with the other DX options by asm/mapcash.asm)
 !CVOPT       = $7EF837      ; 0 = SKIP, 1 = STANDARD, 2 = ENHANCED
 !CVOPT_SIG   = $7EF838      ; $D3 when the value is valid
@@ -171,6 +219,43 @@ org $83FEA5
     jsl cv_bgmap_read
     nop
 
+;; 10. EX clock init ($84:C643: sep #$20 / lda #$43 / sta $33 / rtl -> 7 bytes)
+assert read1($04C643) == $E2 && read1($04C644) == $20 && read1($04C645) == $A9 && read1($04C646) == $43 && read1($04C647) == $85 && read1($04C648) == $33 && read1($04C649) == $6B, "convoy: unexpected bytes at $84:C643"
+org $84C643
+    jsl cv_clock_init
+    nop : nop
+    rtl
+
+;; 11. EX clock expiry ($84:C668: lda #$88 / sta $00AB / sta $00B2 -> 8 bytes)
+assert read1($04C668) == $A9 && read1($04C669) == $88 && read1($04C66A) == $8D && read1($04C66B) == $AB && read1($04C66C) == $00 && read1($04C66D) == $8D && read1($04C66E) == $B2 && read1($04C66F) == $00, "convoy: unexpected bytes at $84:C668"
+org $84C668
+    jsl cv_clock_expire
+    nop : nop : nop : nop
+
+;; 12. Overworld map convoy spawn roll ($84:D410: lda $0F20 / cmp #$03 / bcs $D470 -> 7 bytes)
+assert read1($04D410) == $AD && read1($04D411) == $20 && read1($04D412) == $0F && read1($04D413) == $C9 && read1($04D414) == $03 && read1($04D415) == $B0 && read1($04D416) == $59, "convoy: unexpected bytes at $84:D410"
+org $84D410
+    jml cv_map_spawn_roll
+    nop : nop : nop
+
+;; 13. Overworld map convoy reached destination uncontested ($84:D4AE: 11 bytes)
+assert read1($04D4AE) == $BD && read1($04D4AF) == $24 && read1($04D4B0) == $0F && read1($04D4B1) == $09 && read1($04D4B2) == $40 && read1($04D4B6) == $4C && read1($04D4B7) == $17 && read1($04D4B8) == $D4, "convoy: unexpected bytes at $84:D4AE"
+org $84D4AE
+    jml cv_map_missed
+    nop : nop : nop : nop : nop : nop : nop
+
+;; 14. Universal enemy template HP & damage load ($83:FA63: lda $B93D,x / sta $08 / lda $B941,y / sta $0A -> 10 bytes)
+assert read1($03FA63) == $BD && read1($03FA64) == $3D && read1($03FA65) == $B9 && read1($03FA66) == $85 && read1($03FA67) == $08 && read1($03FA68) == $B9 && read1($03FA69) == $41 && read1($03FA6A) == $B9 && read1($03FA6B) == $85 && read1($03FA6C) == $0A, "convoy: unexpected bytes at $83:FA63"
+org $83FA63
+    jsl cv_enemy_scale
+    nop : nop : nop : nop : nop : nop
+
+;; 15. ENHANCED Hold-SELECT skip tail ($8B:FFBF: lda #$88 / sta $AB / rtl -> 5 bytes at end of cs_skip_body)
+assert read1($0BFFBF) == $A9 && read1($0BFFC0) == $88 && read1($0BFFC1) == $85 && read1($0BFFC2) == $AB && read1($0BFFC3) == $6B, "convoy: unexpected bytes at $8B:FFBF"
+org $8BFFBF
+    jml cv_skip_finish
+    nop
+
 ;; ================= Code & Data in Bank $A0 (Expanded 2 MB FastROM) =================
 org $A08000
 
@@ -183,12 +268,12 @@ cv_cold:
     cmp #$C5
     bne .wipe
     lda.l !CV_VER
-    cmp #$03
+    cmp #$04
     beq .done
 .wipe:
     lda #$C5
     sta.l !CV_SIG
-    lda #$03
+    lda #$04
     sta.l !CV_VER
     lda #$00
     ldx #$02
@@ -206,7 +291,7 @@ cv_cold:
     sta.l $7EF940,x
 .skip_f:
     inx
-    cpx #$B6
+    cpx #$C0
     bne .clr
     lda #$FF
     sta.l !CV_RANK
@@ -341,6 +426,13 @@ cv_stage_init:
     sta.l !CV_TRK_ESC
     sta.l !CV_TRK_SEEN
     sta.l !CV_NIGHT_AP
+    sta.l !CV_TRK_NXT
+    sta.l !CV_BRANK
+    sta.l !CV_BRANK+1
+    lda #!CV_TRK_FIRE_CD
+    sta.l !CV_TRK_FCD
+    lda #!CV_ESC_FIRE_CD
+    sta.l !CV_ESC_FCD
     lda #$FF
     sta.l !CV_RANK
 
@@ -387,21 +479,20 @@ cv_stage_init:
     lda.l $7E00AE           ; campaign cleared-stage counter (BCD: $01 early .. $0A late)
     cmp #$04
     bcs .late_var
-    ;; Early campaign ($AE < 4): 0..3 -> Canyon (50%), 4..6 -> Fleeing (37.5%), 7 -> Night (12.5%)
+    ;; Early campaign ($AE < 4): 0..1 Canyon (25%), 2..4 Fleeing (37.5%), 5..6 Night (25%), 7 Escort (12.5%)
     lda.l !CV_TMP0
-    cmp #$04
+    cmp #$02
     bcc .v_canyon
-    cmp #$07
+    cmp #$05
     bcc .v_flee
-    bra .v_night
+    cmp #$07
+    bcc .v_night
+    bra .v_escort
 .late_var:
-    ;; Later campaign ($AE >= 4): 0 -> Canyon (12.5%), 1 -> Fleeing (12.5%),
-    ;;   2..3 -> Night (25%), 4..5 -> Escort (25%), 6..7 -> Air (25%)
+    ;; Later campaign ($AE >= 4): 0 Fleeing (12.5%), 1..2 Night (25%), 3..5 Escort (37.5%), 6..7 Air (25%)
     lda.l !CV_TMP0
-    beq .v_canyon
-    cmp #$01
     beq .v_flee
-    cmp #$04
+    cmp #$03
     bcc .v_night
     cmp #$06
     bcc .v_escort
@@ -808,9 +899,20 @@ cv_hit:
     bne .done
     lda.l !CV_HITS
     cmp #$FF
-    beq .done
+    beq .extra_dmg
     inc a
     sta.l !CV_HITS
+.extra_dmg:
+    ;; ENHANCED lethality: extra HP damage per hit (clamped to min 1 -> enters DANGER in 2-3 hits)
+    lda.l $7E1008
+    sec
+    sbc #!CV_EX_EXTRA_DMG
+    beq .min1
+    bpl .st_hp
+.min1:
+    lda #$01
+.st_hp:
+    sta.l $7E1008
 .done:
     plp
     rtl
@@ -922,6 +1024,9 @@ cv_ex_tick:
     bne .not_air
     jsr cv_air_tick
 .not_air:
+
+    ;; ENHANCED lethality: faster turrets + live cargo truck aimed anti-air shots
+    jsr cv_lethality_tick
 
     ;; Maintain 2 tracked bounty jet slots: free dead ones & apply gold palette ($2E = pal 7)
     sep #$30
@@ -1209,8 +1314,15 @@ cv_flee_tick:
     sta.l $7E14C0           ; kill EX timer controller
     lda.l !CV_TRK_KILL
     bne .partial_clear
-    ;; 0 trucks killed -> NO BONUS (timeout equivalent)
-    lda #$88
+    ;; 0 trucks killed -> NO BONUS (timeout equivalent) + Enemy Resupplied
+    lda #$01
+    sta.l !CV_RESUP
+    lda.l !CV_RESUP_C
+    cmp #$FF
+    beq +
+    inc a
+    sta.l !CV_RESUP_C
++   lda #$88
     sta.l $7E00B2
     sta.l $7E00AB
     bra .trigger_end
@@ -1372,32 +1484,32 @@ cv_results:
     lda #$0030 : sta $0F04
 
 .calc_bonuses:
-    ;; ---- 1. Time bonus ----
+    ;; ---- 1. Time bonus (tuned for 35.00s clock) ----
     sep #$20
     lda #$00
     sta.l !CV_TMP0
     lda.l $7E14F3
-    cmp #$25
+    cmp #!CV_T4_SEC
     bcs .t4
-    cmp #$18
+    cmp #!CV_T3_SEC
     bcs .t3
-    cmp #$10
+    cmp #!CV_T2_SEC
     bcs .t2
-    cmp #$05
+    cmp #!CV_T1_SEC
     bcs .t1
     rep #$20 : lda #$0000 : sta.l !CV_BTIME : bra .do_hit
 .t4:
     lda #$04 : sta.l !CV_TMP0
-    rep #$20 : lda #$0050 : sta.l !CV_BTIME : bra .do_hit
+    rep #$20 : lda #!CV_T4_PAY : sta.l !CV_BTIME : bra .do_hit
 .t3:
     lda #$03 : sta.l !CV_TMP0
-    rep #$20 : lda #$0030 : sta.l !CV_BTIME : bra .do_hit
+    rep #$20 : lda #!CV_T3_PAY : sta.l !CV_BTIME : bra .do_hit
 .t2:
     lda #$02 : sta.l !CV_TMP0
-    rep #$20 : lda #$0020 : sta.l !CV_BTIME : bra .do_hit
+    rep #$20 : lda #!CV_T2_PAY : sta.l !CV_BTIME : bra .do_hit
 .t1:
     lda #$01 : sta.l !CV_TMP0
-    rep #$20 : lda #$0010 : sta.l !CV_BTIME
+    rep #$20 : lda #!CV_T1_PAY : sta.l !CV_BTIME
 
     ;; ---- 2. No-hit bonus ----
 .do_hit:
@@ -1477,29 +1589,7 @@ cv_results:
     lda #$0000
     sta.l !CV_BESC
 .do_sum:
-    ;; ---- 5. Sum BCD bonus -> !CV_BTOT, add to $0F06 and $0F04 ----
-    rep #$20
-    sed
-    clc
-    lda.l !CV_BTIME
-    adc.l !CV_BHIT
-    adc.l !CV_BSP
-    adc.l !CV_BJET
-    adc.l !CV_BESC
-    sta.l !CV_BTOT
-    clc
-    adc $0F06
-    sta $0F06
-    lda.l !CV_BTOT
-    beq .no_pts
-    clc
-    lda $0F04
-    adc #$0040
-    sta $0F04
-.no_pts:
-    cld
-
-    ;; ---- 6. Compute Rank (S=0 >=9, A=1 >=7, B=2 >=5, C=3 >=3, D=4 <3) ----
+    ;; ---- 5. Compute Rank FIRST (S=0 >=9, A=1 >=7, B=2 >=5, C=3 >=3, D=4 <3) ----
     sep #$20
     lda.l !CV_TMP0
     cmp #9
@@ -1521,21 +1611,53 @@ cv_results:
     sta.l !CV_RANK
     lda.l !CV_VAR
     cmp #$01
-    bne .draw
+    bne .rk_pay
     lda.l !CV_TRK_KILL
     cmp #$03
-    bcs .draw
+    bcs .rk_pay
     cmp #$02
     beq .cap_c
     lda #$04
     sta.l !CV_RANK
-    bra .draw
+    bra .rk_pay
 .cap_c:
     lda.l !CV_RANK
     cmp #$03
-    bcs .draw
+    bcs .rk_pay
     lda #$03
     sta.l !CV_RANK
+
+.rk_pay:
+    ;; Look up rank-tier payout bonus (!CV_BRANK)
+    sep #$30
+    lda.l !CV_RANK
+    asl a
+    tax
+    rep #$20
+    lda.w cv_brank_tbl,x
+    sta.l !CV_BRANK
+
+    ;; ---- 6. Sum BCD bonus (including !CV_BRANK) -> !CV_BTOT, add to $0F06 and $0F04 ----
+    sed
+    clc
+    lda.l !CV_BTIME
+    adc.l !CV_BHIT
+    adc.l !CV_BSP
+    adc.l !CV_BJET
+    adc.l !CV_BESC
+    adc.l !CV_BRANK
+    sta.l !CV_BTOT
+    clc
+    adc $0F06
+    sta $0F06
+    lda.l !CV_BTOT
+    beq .no_pts
+    clc
+    lda $0F04
+    adc #$0040
+    sta $0F04
+.no_pts:
+    cld
 
 .draw:
     jsr cv_draw_rank
@@ -1871,6 +1993,22 @@ cv_escort_tick:
     clc : adc #$0040
     sta.l $7E1754
     sep #$30
+    ;; Escort gunship aimed shot timer
+    lda.l !CV_ESC_FCD
+    beq .esc_fire
+    dec a
+    sta.l !CV_ESC_FCD
+    rts
+.esc_fire:
+    lda #!CV_ESC_FIRE_CD
+    sta.l !CV_ESC_FCD
+    rep #$20
+    lda.l $7E1751
+    sta.l !CV_TMP0
+    lda.l $7E1754
+    sta.l !CV_TMP1
+    sep #$30
+    jsr cv_spawn_aimed_bullet
     rts
 
 .esc_killed:
@@ -2074,6 +2212,345 @@ cv_air_tick:
     bcs +
     jmp .am_lp
 +
+    rts
+
+
+;; ================= Convoy Economy Routines (Bank $A0) =================
+
+cv_brank_tbl:
+    dw !CV_BRANK_S, !CV_BRANK_A, !CV_BRANK_B, !CV_BRANK_C, !CV_BRANK_D
+
+;; ---- EX clock init ($84:C643): 35.00s in ENHANCED, stock 43.00s in SKIP/STANDARD ----
+cv_clock_init:
+    sep #$20
+    jsr cv_opt_get
+    cmp #$02
+    beq .enh
+    lda #$43
+    bra .st
+.enh:
+    lda #!CV_EX_CLOCK
+.st:
+    sta $33
+    rtl
+
+;; ---- EX clock expiry ($84:C668): timeout sets Enemy Resupplied in ENHANCED ----
+cv_clock_expire:
+    sep #$20
+    lda #$88
+    sta.l $7E00AB
+    sta.l $7E00B2
+    lda.l $7E00A7
+    bne .done
+    jsr cv_opt_get
+    cmp #$02
+    bne .done
+    lda #$01
+    sta.l !CV_RESUP
+    lda.l !CV_RESUP_C
+    cmp #$FF
+    beq .done
+    inc a
+    sta.l !CV_RESUP_C
+.done:
+    rtl
+
+;; ---- ENHANCED Hold-SELECT skip tail ($8B:FFBF): $0 + Enemy Resupplied; SKIP/STANDARD unchanged ----
+cv_skip_finish:
+    sep #$20
+    lda #$88
+    sta.b $AB
+    lda.l $7E00A7
+    bne .done
+    jsr cv_opt_get
+    cmp #$02
+    bne .done
+    lda #$88
+    sta.l $7E00B2           ; NO BONUS ($0, 0 pts)
+    lda #$01
+    sta.l !CV_RESUP
+    lda.l !CV_RESUP_C
+    cmp #$FF
+    beq .done
+    inc a
+    sta.l !CV_RESUP_C
+.done:
+    rtl
+
+;; ---- Overworld map convoy appearance roll ($84:D410) ----
+;; Entered via JML with m8 x8, X = map slot ($31), DB = $7E/$84, DP = object slot.
+cv_map_spawn_roll:
+    sep #$30
+    lda.l $7E0F20
+    cmp #$03
+    bcc .not_final
+    jml $84D470             ; final phase: kill convoy icon (stock)
+.not_final:
+    lda.l $7E00A7
+    beq +
+    jml $84D417
++   jsr cv_opt_get
+    cmp #$02
+    beq +
+    jml $84D417             ; SKIP / STANDARD: 100% stock guaranteed spawn
++
+
+    ;; ENHANCED: campaign-weighted procgen appearance roll
+    phx : phy : phb
+    phk : plb
+    ;; Ensure !CV_RNG is seeded (honoring !CV_FORCE/$A5 + !CV_FSEED for deterministic tests)
+    lda.l !CV_FORCE
+    cmp #$A5
+    bne .live_rng
+    rep #$20
+    lda.l !CV_RNG
+    bne .do_roll
+    lda.l !CV_FSEED
+    bne .seed_ok
+    lda #$0001
+    bra .seed_ok
+.live_rng:
+    rep #$20
+    lda.l !CV_RNG
+    bne .do_roll
+    lda.l $7E001A
+    eor.l !CV_ENT
+    eor.l $7E00CC
+    clc : adc #$9E37
+    bne .seed_ok
+    lda #$ACE1
+.seed_ok:
+    sta.l !CV_RNG
+.do_roll:
+    jsr cv_rand16           ; A (16-bit) = next xorshift16
+    sep #$20
+    sta.l !CV_MAP_ROLL      ; low byte 0..255
+    ;; Select threshold by cleared stages ($00AE)
+    lda.l $7E00AE
+    cmp #$03
+    bcc .thr_early
+    cmp #$06
+    bcc .thr_mid
+    lda #!CV_APP_LATE
+    bra .cmp_thr
+.thr_early:
+    lda #!CV_APP_EARLY
+    bra .cmp_thr
+.thr_mid:
+    lda #!CV_APP_MID
+.cmp_thr:
+    sta.l !CV_TMP0
+    lda.l !CV_MAP_ROLL
+    cmp.l !CV_TMP0
+    bcs .withhold
+    ;; Roll passed -> spawn convoy!
+    lda #$01
+    sta.l !CV_MAP_OK
+    plb : ply : plx
+    jml $84D417
+
+.withhold:
+    ;; Roll failed -> withhold convoy this turn (hidden & unselectable, retries next map turn)
+    lda #$00
+    sta.l !CV_MAP_OK
+    plb : ply : plx
+    lda #$FF
+    sta.l $7E0F6A,x
+    lda.l $7E0F24,x
+    ora #$40
+    sta.l $7E0F24,x
+    stz $00
+    rtl
+
+.allow_stock:
+    jml $84D417
+
+;; ---- Overworld map convoy reached destination uncontested ($84:D4AE) ----
+cv_map_missed:
+    sep #$30
+    lda.l $7E0F24,x
+    ora #$40
+    sta.l $7E0F24,x
+    lda #$FF
+    sta.l $7E0F6A,x
+    lda.l $7E00A7
+    bne .stock_respawn
+    jsr cv_opt_get
+    cmp #$02
+    bne .stock_respawn
+    ;; ENHANCED: enemy resupplied! Don't immediately respawn; next map turn will roll
+    lda #$01
+    sta.l !CV_RESUP
+    lda.l !CV_RESUP_C
+    cmp #$FF
+    beq +
+    inc a
+    sta.l !CV_RESUP_C
++   stz $00
+    rtl
+.stock_respawn:
+    jml $84D417
+
+;; ---- Universal enemy template HP & damage scale ($83:FA63) ----
+;; Entered with m8 x8, X = hp index, Y = dmg index, DP = enemy object slot. Preserves X, Y.
+cv_enemy_scale:
+    ;; Caller's DB is $81 (enemy HP/dmg tables at $81:B93D / $81:B941); keep DB untouched!
+    lda.l !CV_RESUP
+    beq .stock
+    lda.l $7E00AF
+    cmp #$09
+    beq .stock              ; penalty applies to next non-EX stage
+    lda.l $7E00A7
+    bne .stock
+    jsr cv_opt_get
+    cmp #$02
+    bne .stock
+
+    ;; Resupplied: HP += max(1, HP >> !CV_RESUP_HP_SH), cap $FF
+    lda $B93D,x
+    sta.l !CV_TMP0
+    lsr #!CV_RESUP_HP_SH
+    bne .hp_add
+    lda #$01
+.hp_add:
+    clc
+    adc.l !CV_TMP0
+    bcc .hp_ok
+    lda #$FF
+.hp_ok:
+    sta $08
+
+    ;; Resupplied: damage += !CV_RESUP_DMG, cap $0F
+    lda $B941,y
+    clc
+    adc #!CV_RESUP_DMG
+    cmp #$10
+    bcc .dmg_ok
+    lda #$0F
+.dmg_ok:
+    sta $0A
+    rtl
+
+.stock:
+    lda $B93D,x
+    sta $08
+    lda $B941,y
+    sta $0A
+    rtl
+
+;; ---- ENHANCED EX lethality tick: accelerate turrets + live cargo truck aimed anti-air shots ----
+cv_lethality_tick:
+    sep #$30
+    ;; 1. Accelerate stock EX turrets ($16C0, $1700) shot cooldown ($32)
+    lda.l !CV_FRAME
+    and #!CV_TURRET_ACCEL
+    bne .do_trucks
+    lda.l $7E16C0
+    bpl .t2
+    lda.l $7E16F2           ; $16C0 + $32 (cooldown)
+    cmp #$02
+    bcc .t2
+    dec a
+    sta.l $7E16F2
+.t2:
+    lda.l $7E1700
+    bpl .do_trucks
+    lda.l $7E1732           ; $1700 + $32 (cooldown)
+    cmp #$02
+    bcc .do_trucks
+    dec a
+    sta.l $7E1732
+
+.do_trucks:
+    ;; 2. Live cargo trucks ($1500/$1540/$1580) fire aimed anti-air shots every !CV_TRK_FIRE_CD frames
+    lda.l !CV_TRK_FCD
+    beq .try_fire
+    dec a
+    sta.l !CV_TRK_FCD
+    rts
+.try_fire:
+    lda #!CV_TRK_FIRE_CD
+    sta.l !CV_TRK_FCD
+    ;; Try up to 3 trucks starting from !CV_TRK_NXT
+    lda #$03
+    sta.l !CV_TMP2
+.trk_scan:
+    lda.l !CV_TRK_NXT
+    inc a
+    cmp #$03
+    bcc +
+    lda #$00
++   sta.l !CV_TRK_NXT
+    ;; Compute slot addr: $1500 + idx * $40
+    rep #$30
+    and #$00FF
+    asl #6
+    clc : adc #$1500
+    tax
+    sep #$20
+    lda.l $7E0000,x
+    bpl .next_trk           ; inactive
+    bit #$40
+    bne .next_trk           ; off-screen
+    lda.l $7E0001,x
+    cmp #$64                ; $84:C764 live truck/transport handler
+    bne .next_trk
+    ;; Found live on-screen truck! Copy X/Y to !CV_TMP0/!CV_TMP1 and fire
+    rep #$20
+    lda.l $7E0011,x
+    sta.l !CV_TMP0
+    lda.l $7E0014,x
+    sec : sbc #$0008        ; fire from top of truck cab
+    sta.l !CV_TMP1
+    sep #$30
+    jsr cv_spawn_aimed_bullet
+    rts
+.next_trk:
+    sep #$30
+    lda.l !CV_TMP2
+    dec a
+    sta.l !CV_TMP2
+    bne .trk_scan
+    rts
+
+;; ---- Spawn a stock aimed enemy bullet ($82:98DC) from (!CV_TMP0, !CV_TMP1) toward player ($1011, $1014) ----
+;; Preserves DP/DB; enters/exits m8 x8.
+cv_spawn_aimed_bullet:
+    php : phb
+    jsl $83F9F1             ; allocate enemy bullet slot -> X (16-bit, $1AC0..$1FC0), Z=1 if found
+    bne .full
+    ;; Compute 32-direction aim angle via $83:FD6C (from=$0020/$0022, to=$0024/$0026)
+    rep #$20
+    lda.l !CV_TMP0
+    sta.l $7E0011,x
+    sta.l $7E0020
+    lda.l !CV_TMP1
+    sta.l $7E0014,x
+    sta.l $7E0022
+    lda.l $7E1011
+    sta.l $7E0024
+    lda.l $7E1014
+    sta.l $7E0026
+    phx
+    jsl $83FD6C             ; returns aim angle in A (0..$1E, m8/x8)
+    plx
+    sep #$20
+    and #$1E
+    sta.l $7E000D,x
+    sta.l $7E0031,x
+    rep #$20
+    lda #!CV_BULLET_SPD
+    sta.l $7E000E,x
+    lda #$98DC
+    sta.l $7E0001,x
+    sep #$20
+    lda #$02
+    sta.l $7E0003,x
+    lda #$80
+    sta.l $7E0000,x
+.full:
+    plb : plp
+    sep #$30
     rts
 
 print "convoy: bankA0 $A0:8000-", hex(pc())

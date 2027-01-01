@@ -18,6 +18,8 @@ lorom
 !CV_VAR    = $7EF949        ; convoy variant 0..4
 !CV_LEGIT  = $7EF94E        ; 1 if legit convoy clear (0 on skip or poked test)
 !CV_RANK   = $7EF94F        ; convoy rank 0..4 (S..D)
+!CV_RESUP  = $7EF9F6        ; 1 if Enemy Resupplied active (convoy missed/skipped/escaped)
+!CV_RESWAS = $7EF9FE        ; 1 if the just-cleared non-EX stage was resupplied
 
 ;; Capture prior quips.asm JSL targets before overwriting so we chain cleanly with zero hardcoded addresses.
 !PREV_COLD  = read3($008A5E)
@@ -231,6 +233,15 @@ debrief_mark_clear:
     sep #$20
     lda #$01
     sta.l !DPEND
+    ;; Clearing any non-EX stage clears Enemy Resupplied (saving !CV_RESWAS for Saki's debrief line)
+    lda.l $7E00AF
+    cmp #$09
+    beq .dmc_done
+    lda.l !CV_RESUP
+    sta.l !CV_RESWAS
+    lda #$00
+    sta.l !CV_RESUP
+.dmc_done:
     plp
     lda #$B1                ; displaced
     xba                     ; displaced
@@ -504,7 +515,21 @@ debrief_compose:
     cmp #$C5
     bne .mc_stock
     lda.l !CV_LEGIT
+    bne .mc_legit
+    lda.l $7E00B2
     beq .mc_stock
+    lda.l !CV_RESUP
+    beq .mc_stock
+    rep #$20
+    lda #db_cv_resup
+    sta $00
+    sep #$20
+    lda #$9F
+    sta $02
+    jsr db_append
+    jsr db_sep
+    bra .blk3
+.mc_legit:
     lda.l !CV_RANK
     cmp #$05
     bcs .mc_stock
@@ -537,6 +562,20 @@ debrief_compose:
     lda #$00                ; convoy
 .mod_pick:
     tay
+    lda.l !CV_RESWAS
+    beq .mod_norm
+    lda #$00
+    sta.l !CV_RESWAS
+    rep #$20
+    lda #db_resup_clr
+    sta $00
+    sep #$20
+    lda #$9F
+    sta $02
+    jsr db_append
+    jsr db_sep
+    bra .blk3
+.mod_norm:
     lda db_mod_bank,y
     sta $02
     tya
@@ -669,6 +708,8 @@ db_cv3l: db "That escort pressed/you hard. Stay alert.", $00
 db_cv4h: db "Air transports downed./Skies stay Aslan's.", $00
 db_cv4l: db "Air convoy gave you/trouble. Lead targets.", $00
 
+db_cv_resup: db "Convoy slipped through./Enemy forces resupplied.", $00
+db_resup_clr: db "Resupplied garrison/broken. Well fought.", $00
 debrief_end:
     assert debrief_end <= $A00000, "debrief: bank 9F overflow"
 

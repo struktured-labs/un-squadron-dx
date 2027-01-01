@@ -190,4 +190,54 @@ Base clear payout stays stock **$20,000 + 5,000 pts** (`$0200` / `$0050` BCD).
   1. **Escorted Convoy** (mini-boss gunship) and **Air Convoy** (transport planes) variants.
   2. Pre-mission Saki convoy briefing.
   3. Real-hardware (SNES Jr / MiSTer) playtest balance pass with Carmelo.
+---
 
+## 6. Convoy Economy Pass (ENHANCED Mode Only)
+
+Applies strictly when CONVOY = ENHANCED ($7EF837 = 2). SKIP (0) and STANDARD (1) preserve exact stock / prior behavior.
+
+### Reverse-Engineered Stock Mechanics
+- **Overworld map convoy scheduling ($84:D409)**:
+  - $0F6A,x holds the destination stage index ($FF when destroyed or awaiting spawn); $0F24,x bit 6 ($40) hides/disables the slot.
+  - At $84:D410, stock immediately spawns a new route whenever $0F6A,x == $FF (unless final phase $0F20 >= 3), guaranteeing a convoy every turn.
+  - At $84:D4AE, when a truck reaches its destination base uncontested, stock sets $0F24,x |= $40 and jumps to $84:D417 with zero penalty.
+- **EX death and lives ($84:E1B6 -> $84:E1EE -> $00:D4BB)**:
+  - Stock EX already routes fatal DANGER hits ($1030 == 2) through $84:E1EE -> task $00:D4BB -> dec $F4 (decrements real lives, Game Over at 0). Dying was previously rare only because stock EX has 2 slow turrets, unarmed trucks, and low bullet damage.
+- **Universal enemy template init ($83:FA2D, hook at $83:FA63)**:
+  - Loads enemy HP from $83:B93D,x (-> $08) and collision/bullet damage from $83:B941,y (-> $0A) for every enemy in the game.
+- **Stock aimed enemy bullets ($83:F9F1, $83:FD6C, $82:98DC)**:
+  - $83:F9F1 allocates an enemy bullet slot ($1AC0-$1FC0); $83:FD6C computes the exact 32-direction aim angle from ($20,$22) to ($24,$26); $82:98DC drives the stock enemy projectile.
+
+### What Changes in CONVOY = ENHANCED
+1. **Non-guaranteed appearance ($84:D410 -> cv_map_spawn_roll)**: rolls rand8 from cv_rand16 (deterministic under !CV_FORCE = $A5 / !CV_FSEED) against campaign-weighted thresholds: **75.0%** early ($AE < 3), **60.2%** mid ($AE 3..5), **44.9%** late ($AE >= 6). Failed rolls withhold the convoy ($0F6A = $FF, $0F24 |= $40) until the next map turn.
+2. **Enemy Resupplied consequence (!CV_RESUP = $7EF9F6)**:
+   - Triggered by: uncontested map convoy arrival ($84:D4AE), EX clock timeout ($84:C668), Fleeing Convoy 0-kill escape, or ENHANCED Hold-SELECT skip/map-destroy.
+   - Effect on the next non-EX stage ($83:FA63 -> cv_enemy_scale): every spawned enemy gets **+25% HP (min +1, cap $FF)** and **+1 collision/bullet damage (cap $0F)**.
+   - Cleared on clearing that non-EX stage (debrief_mark_clear at $80:D310), with Saki debrief lines in asm/debrief.asm ('Convoy slipped through./Enemy forces resupplied.' and 'Resupplied garrison/broken. Well fought.').
+3. **Lethality & real life loss**:
+   - Tighter **35.00s** clock ($84:C643 -> cv_clock_init, vs stock 43.00s).
+   - **+2 extra HP damage** per hit in EX (cv_hit -> reaches DANGER in 2-3 hits; dying in DANGER decrements $00F4 lives).
+   - Stock EX turrets ($16C0/$1700) fire ~50% faster; live cargo trucks ($1500/$1540/$1580) fire aimed anti-air shots every 55 frames; Escort gunship ($1740) fires aimed shots every 38 frames.
+4. **Harder variants & higher high-rank payouts**:
+   - Early ($AE < 4): 25% Canyon, 37.5% Fleeing, 25% Night, 12.5% Escort. Late ($AE >= 4): 12.5% Fleeing, 25% Night, 37.5% Escort, 25% Air.
+   - Rank-tier payout bonuses (!CV_BRANK): **S +$15,000**, **A +$10,000**, **B +$4,000**, **C/D $0** (on top of component bonuses and $20k base -> S rank pays ~$47k-$55k).
+5. **No free skip money in ENHANCED**:
+   - In-mission Hold-SELECT skip ($8B:FFBF -> cv_skip_finish) and overworld map Hold-SELECT destroy (mc_pay_mode in $9D:F660+) pay **$0 (NO BONUS)** and set !CV_RESUP = 1. Both remain unchanged (+$20,000, no penalty) in SKIP and STANDARD.
+6. **INF CASH default -> OFF**:
+   - mc_cold and cash_get garbage-WRAM fallback in asm/mapcash.asm now default to OFF (1). MID GAME (0) and ALWAYS (2) remain selectable in OPTION MODE.
+
+### WRAM Additions ($7EF9F6-$7EF9FF)
+| Address | Name | Purpose |
+|---|---|---|
+| $7EF9F6 | !CV_RESUP | 1 = Enemy Resupplied active for next non-EX stage |
+| $7EF9F7 | !CV_MAP_ROLL | Last overworld map appearance roll byte (0..255) |
+| $7EF9F8 | !CV_MAP_OK | Last map roll result (1 = appeared, 0 = withheld) |
+| $7EF9F9 | !CV_TRK_FCD | Cargo truck aimed-shot fire cooldown (frames) |
+| $7EF9FA | !CV_RESUP_C | Cumulative Enemy Resupplied count (sat $FF) |
+| $7EF9FB | !CV_ESC_FCD | Escort gunship aimed-shot fire cooldown (frames) |
+| $7EF9FC-$7EF9FD | !CV_BRANK | 16-bit BCD rank-tier bonus ($0150/$0100/$0040/$0000) |
+| $7EF9FE | !CV_RESWAS | 1 if just-cleared non-EX stage was resupplied (Saki debrief) |
+| $7EF9FF | !CV_TRK_NXT | Rotating truck index (0..2) for aimed anti-air shots |
+
+### Tunables (asm/convoy.asm)
+All tunables live in one commented constants block at the top of asm/convoy.asm: !CV_APP_EARLY/MID/LATE, !CV_EX_CLOCK, !CV_EX_EXTRA_DMG, !CV_TURRET_ACCEL, !CV_TRK_FIRE_CD, !CV_ESC_FIRE_CD, !CV_BULLET_SPD, !CV_RESUP_HP_SH, !CV_RESUP_DMG, !CV_BRANK_S..D, and !CV_T4..T1_SEC/PAY.

@@ -1,10 +1,10 @@
 -- U.N. Squadron DX — Convoy Overhaul Phase 2 test suite (asm/convoy.asm).
 -- Cases (UNS_CASE):
---   rank_s          : legit clear, >=25s, 0 hits, sp_mastery tier 2, 1 bounty -> S rank, +$12,000 bonus
---   rank_a          : legit clear, >=18s, 0 hits, sp_mastery tier 1, 0 bounty -> A rank, +$8,000 bonus
---   rank_b          : legit clear, >=10s, 1 hit,  sp_mastery tier 2, 0 bounty -> B rank, +$5,000 bonus
---   rank_c          : legit clear, >=5s,  1 hit,  sp_mastery tier 1, 0 bounty -> C rank, +$3,000 bonus
---   rank_d          : legit clear, <5s,   2 hits, 0 specials, 0 bounty        -> D rank, +$0 bonus
+--   rank_s          : legit clear, >=20s, 0 hits, sp_mastery tier 3, 1 bounty -> S rank, +$23,000 bonus
+--   rank_a          : legit clear, >=14s, 0 hits, sp_mastery tier 1, 0 bounty -> A rank, +$14,000 bonus
+--   rank_b          : legit clear, >=8s,  1 hit,  sp_mastery tier 2, 0 bounty -> B rank, +$7,000 bonus
+--   rank_c          : legit clear, >=3s,  1 hit,  sp_mastery tier 1, 0 bounty -> C rank, +$3,000 bonus
+--   rank_d          : legit clear, <3s,   2 hits, 0 specials, 0 bounty        -> D rank, +$0 bonus
 --   special_mastery : verifies NO ammo penalty + full tier-3 (+$3k) bonus for special truck/multi/target kills
 --   bounty          : fixed seed -> gold ($2E) bounty jets, <=2 live cap, kill payout
 --   pillar_seq      : 3-pillar slalom sequence (Screens 10..12, independent widths/gaps, >=512px spacing) + screenshot
@@ -246,25 +246,25 @@ local function runFleeCase(targetKills, expBaseBcd, expBaseDollars, expMaxRank)
     local dm = money() - m0
     local rk = rd(CV.RANK)
     local btot = rd16(CV.BTOT)
-    -- Time(30s)=+$5k + NoHit=+$4k + 3 Bounty=+$3k = +$12k ($0120)
+    -- Time(>=20s)=+$5k + NoHit=+$4k + 3 Bounty=+$3k = +$12k ($0120)
     log(string.format("FLEE_RES %s rk=%d (cap >=%d) btot=%04x dm=%d (exp %d)",
-      CASE, rk, expMaxRank, btot, dm, expBaseDollars + 130))
+      CASE, rk, expMaxRank, btot, dm, expBaseDollars + 120))
     check(CASE .. ": rank capped properly", rk == expMaxRank, string.format("got %d exp %d", rk, expMaxRank))
-    check(CASE .. ": prorated base + bonus paid", dm == expBaseDollars + 130,
-      string.format("dm=%d exp=%d", dm, expBaseDollars + 130))
+    check(CASE .. ": prorated base + bonus paid", dm == expBaseDollars + 120,
+      string.format("dm=%d exp=%d", dm, expBaseDollars + 120))
   end
 end
 
 run(function()
   if CASE == "rank_s" then
-    -- >=20s (+$6k,4pt) + 0 hits (+$4k,3pt) + sp_tier 3 (+$3k,3pt) + 1 bounty (+$1k,1pt) = 11pt -> S (+$15k rank) -> +$29k ($0290)
-    runRankCase(0x22, 0, 1, 1, 2, 1, 0, 0x0290, 290)
+    -- >=20s (+$5k,4pt) + 0 hits (+$4k,3pt) + sp_tier 3 (+$3k,3pt) + 1 bounty (+$1k,1pt) = 11pt -> S (+$10k rank) -> +$23k ($0230)
+    runRankCase(0x22, 0, 1, 1, 2, 1, 0, 0x0230, 230)
   elseif CASE == "rank_a" then
-    -- >=14s (+$4k,3pt) + 0 hits (+$4k,3pt) + sp_tier 1 (+$1k,1pt) + 0 bounty = 7pt -> A (+$10k rank) -> +$19k ($0190)
-    runRankCase(0x16, 0, 1, 0, 1, 0, 1, 0x0190, 190)
+    -- >=14s (+$3k,3pt) + 0 hits (+$4k,3pt) + sp_tier 1 (+$1k,1pt) + 0 bounty = 7pt -> A (+$6k rank) -> +$14k ($0140)
+    runRankCase(0x16, 0, 1, 0, 1, 0, 1, 0x0140, 140)
   elseif CASE == "rank_b" then
-    -- >=8s (+$2k,2pt) + 1 hit (+$1k,1pt) + sp_tier 2 (+$2k,2pt) + 0 bounty = 5pt -> B (+$4k rank) -> +$9k ($0090)
-    runRankCase(0x10, 1, 1, 1, 1, 0, 2, 0x0090, 90)
+    -- >=8s (+$2k,2pt) + 1 hit (+$1k,1pt) + sp_tier 2 (+$2k,2pt) + 0 bounty = 5pt -> B (+$2k rank) -> +$7k ($0070)
+    runRankCase(0x10, 1, 1, 1, 1, 0, 2, 0x0070, 70)
   elseif CASE == "rank_c" then
     -- >=3s (+$1k,1pt) + 1 hit (+$1k,1pt) + sp_tier 1 (+$1k,1pt) + 0 bounty = 3pt -> C (+$0) -> +$3k ($0030)
     runRankCase(0x04, 1, 1, 0, 1, 0, 3, 0x0030, 30)
@@ -273,9 +273,9 @@ run(function()
     runRankCase(0x01, 2, 0, 0, 0, 0, 4, 0x0000, 0)
   elseif CASE == "special_mastery" then
     -- Verify NO ammo penalty (SP=5 fired) AND tier-3 mastery (1 truck + 1 multi-kill + 2 targets -> +$3k, +3pt)
-    -- >=14s (+$4k,3pt) + 0 hits (+$4k,3pt) + sp_tier 3 (+$3k,3pt) + 0 bounty = 9pt -> S (+$15k rank) -> +$26k ($0260)
+    -- >=14s (+$3k,3pt) + 0 hits (+$4k,3pt) + sp_tier 3 (+$3k,3pt) + 0 bounty = 9pt -> S (+$10k rank) -> +$20k ($0200)
     wr(CV.SP, 5)
-    runRankCase(0x16, 0, 1, 1, 2, 0, 0, 0x0260, 260)
+    runRankCase(0x16, 0, 1, 1, 2, 0, 0, 0x0200, 200)
     check("special_mastery: BSP == $0030 ($3k)", rd16(CV.BSP) == 0x0030, string.format("bsp=%04x", rd16(CV.BSP)))
   elseif CASE == "bounty" then
     forceSeed(0x4242)

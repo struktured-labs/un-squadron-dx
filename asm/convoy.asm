@@ -81,9 +81,9 @@ lorom
 
 ;; ================= Convoy Economy Tunables (ENHANCED mode only) =================
 ;; Map convoy appearance probability (0..255 threshold; convoy spawns iff rand8 < threshold)
-!CV_APP_EARLY    = 192      ; $AE < 3  (early campaign): 192/256 = 75.0%
-!CV_APP_MID      = 154      ; $AE 3..5 (mid campaign):   154/256 = 60.2%
-!CV_APP_LATE     = 115      ; $AE >= 6 (late campaign):  115/256 = 44.9%
+!CV_APP_EARLY    = 184      ; $AE < 3  (early campaign): 184/256 = 71.9%
+!CV_APP_MID      = 146      ; $AE 3..5 (mid campaign):   146/256 = 57.0%
+!CV_APP_LATE     = 107      ; $AE >= 6 (late campaign):  107/256 = 41.8%
 
 ;; EX stage clock (BCD seconds; stock/SKIP/STANDARD = $43 = 43.00s)
 !CV_EX_CLOCK     = $35      ; 35.00s tighter clock in ENHANCED
@@ -100,19 +100,19 @@ lorom
 !CV_RESUP_DMG    = 1        ; +1 enemy collision/bullet damage (cap $0F)
 
 ;; High-rank payout bonuses (BCD $100 units, multiples of $0010 = $1,000)
-!CV_BRANK_S      = $0150    ; +$15,000 extra for S rank
-!CV_BRANK_A      = $0100    ; +$10,000 extra for A rank
-!CV_BRANK_B      = $0040    ; +$4,000  extra for B rank
+!CV_BRANK_S      = $0100    ; +$10,000 extra for S rank
+!CV_BRANK_A      = $0060    ; +$6,000 extra for A rank
+!CV_BRANK_B      = $0020    ; +$2,000 extra for B rank
 !CV_BRANK_C      = $0000    ; +$0      for C rank
 !CV_BRANK_D      = $0000    ; +$0      for D rank
 
 ;; Time bonus thresholds for 35s clock (BCD seconds remaining) & payouts (BCD $100 units)
-!CV_T4_SEC       = $20      ; >= 20s left (cleared in <=15s) -> +4 rank pts, $6,000
-!CV_T3_SEC       = $14      ; >= 14s left                    -> +3 rank pts, $4,000
+!CV_T4_SEC       = $20      ; >= 20s left (cleared in <=15s) -> +4 rank pts, $5,000
+!CV_T3_SEC       = $14      ; >= 14s left                    -> +3 rank pts, $3,000
 !CV_T2_SEC       = $08      ; >= 8s left                     -> +2 rank pts, $2,000
 !CV_T1_SEC       = $03      ; >= 3s left                     -> +1 rank pt,  $1,000
-!CV_T4_PAY       = $0060
-!CV_T3_PAY       = $0040
+!CV_T4_PAY       = $0050
+!CV_T3_PAY       = $0030
 !CV_T2_PAY       = $0020
 !CV_T1_PAY       = $0010
 

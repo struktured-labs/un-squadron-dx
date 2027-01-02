@@ -92,8 +92,8 @@ run(function()
     wr(OPT, 2) wr(OSIG, 0xD3)
     check("appearance: select convoy 10", selectNode(10))
 
-    -- 1. Forced seed that WITHHOLDS convoy on early campaign ($AE=0, thr=192)
-    local holdSeed, holdRoll = findSeedForRoll(false, 192)
+    -- 1. Forced seed that WITHHOLDS convoy on early campaign ($AE=0, thr=184)
+    local holdSeed, holdRoll = findSeedForRoll(false, 184)
     wr(0xAE, 0)
     wr(CV.FORCE, 0xA5) wr16(CV.FSEED, holdSeed) wr16(CV.RNG, 0)
     local m0 = mapEnters
@@ -108,8 +108,8 @@ run(function()
       rd(0x0F6A + 10) == 0xFF and (rd(0x0F24 + 10) & 0x40) ~= 0,
       string.format("dest=%02x flag=%02x", rd(0x0F6A + 10), rd(0x0F24 + 10)))
 
-    -- 2. Forced seed that PASSES on late campaign ($AE=7, thr=115)
-    local passSeed, passRoll = findSeedForRoll(true, 115)
+    -- 2. Forced seed that PASSES on late campaign ($AE=7, thr=107)
+    local passSeed, passRoll = findSeedForRoll(true, 107)
     wr(0xAE, 7)
     clearFog()
     check("appearance: select convoy 10 again", selectNode(10))
@@ -140,9 +140,9 @@ run(function()
     local cE, cM, cL = 0, 0, 0
     for s = 1, 256 do
       local r = xs16(s) & 0xFF
-      if r < 192 then cE = cE + 1 end
-      if r < 154 then cM = cM + 1 end
-      if r < 115 then cL = cL + 1 end
+      if r < 184 then cE = cE + 1 end
+      if r < 146 then cM = cM + 1 end
+      if r < 107 then cL = cL + 1 end
     end
     log(string.format("APPEAR256 early=%d/256 mid=%d/256 late=%d/256", cE, cM, cL))
     check("appearance: monotonically harder with campaign progress", cE > cM and cM > cL and cE >= 175 and cL <= 130)
@@ -342,6 +342,62 @@ run(function()
     log(string.format("ROM PRICES: F-20=$%d F-14=$%d YF-23=$%d Efreet=$%d", pF20, pF14, pYF23, pEfreet))
     check("affordability: ROM prices match expected plane ladder", pF20 == 150000 and pF14 == 300000 and pYF23 == 350000 and pEfreet == 500000)
 
+    -- Derive the convoy economy model from the values assembled into the running ROM (bank $A0).
+    local bank = {}
+    for i = 0, 0x7FFF do bank[i] = emu.read(0xA08000 + i, M) end
+    local function findRom(...)
+      local p = {...}
+      local found = nil
+      for i = 0, 0x7FFF - #p do
+        if bank[i] == p[1] then
+          local ok = true
+          for j = 2, #p do if bank[i + j - 1] ~= p[j] then ok = false break end end
+          if ok then
+            if found then return nil end
+            found = i
+          end
+        end
+      end
+      return found
+    end
+    local function dec(i)
+      assert(i ~= nil and bank[i] ~= nil, "affordability: ROM value not found")
+      return tonumber(string.format("%02x%02x", bank[i + 1], bank[i])) * 100
+    end
+    local app = assert(findRom(0xAF, 0xAE, 0x00, 0x7E, 0xC9, 0x03, 0x90, 0x08, 0xC9, 0x06, 0x90, 0x08, 0xA9), "appearance code not found")
+    local thrE, thrM, thrL = bank[app + 17], bank[app + 21], bank[app + 13]
+    local tm = assert(findRom(0xAF, 0xF3, 0x14, 0x7E, 0xC9), "time bonus code not found")
+    local timePay = {dec(tm + 40), dec(tm + 57), dec(tm + 74), dec(tm + 91)}
+    local timeSec = {bank[tm + 5], bank[tm + 9], bank[tm + 13], bank[tm + 17]}
+    local rk = assert(findRom(0xAF, 0x4F, 0xF9, 0x7E, 0x0A, 0xAA, 0xC2, 0x20, 0xBD), "rank table reference not found")
+    local rankPtr = bank[rk + 9] + 256 * bank[rk + 10]
+    local ranks = {}
+    for i = 0, 4 do ranks[i] = dec(rankPtr - 0x8000 + i * 2) end
+
+    -- Component payouts unchanged by the tuning: base, no-hit, one-hit, $1,000 per special tier.
+    local baseRom = assert(findRom(0xC2, 0x20, 0xA9, 0x00, 0x02, 0x8F, 0xAE, 0xF9, 0x7E), "base payout not found")
+    local basePay = dec(baseRom + 3)
+    local h0 = findRom(0xC2, 0x20, 0xA9, 0x40, 0x00, 0x8F, 0x52, 0xF9, 0x7E)
+    local h1 = findRom(0xC2, 0x20, 0xA9, 0x10, 0x00, 0x8F, 0x52, 0xF9, 0x7E)
+    local spm = findRom(0x0A, 0x0A, 0x0A, 0x0A, 0xC2, 0x20, 0x29, 0xFF, 0x00, 0x8F, 0x54, 0xF9, 0x7E)
+    check("affordability: base, no-hit and special components match ROM",
+      basePay == romBcd2(0x819B79 + 2 * 9) and h0 ~= nil and h1 ~= nil and spm ~= nil)
+
+    -- Representative A clear (second time tier, no hits, special tier 1) and
+    -- B clear (third time tier, one hit, special tier 2); average them as before.
+    local payA = basePay + timePay[2] + 4000 + 1000 + ranks[1]
+    local payB = basePay + timePay[3] + 1000 + 2000 + ranks[2]
+    local convoyPay = (payA + payB) / 2
+    log(string.format("ROM ECONOMY app=%d/%d/%d time=%d/%d/%d/%d ranks=%d/%d/%d/%d/%d A=$%d B=$%d avg=$%.0f",
+      thrE, thrM, thrL, timePay[1], timePay[2], timePay[3], timePay[4],
+      ranks[0], ranks[1], ranks[2], ranks[3], ranks[4], payA, payB, convoyPay))
+    check("affordability: model appearance thresholds match ROM", thrE == 184 and thrM == 146 and thrL == 107)
+    check("affordability: model rank bonuses match ROM", ranks[0] == 10000 and ranks[1] == 6000 and ranks[2] == 2000 and ranks[3] == 0 and ranks[4] == 0)
+    check("affordability: model time bonuses match ROM",
+      timePay[1] == 5000 and timePay[2] == 3000 and timePay[3] == 2000 and timePay[4] == 1000
+      and timeSec[1] == 0x20 and timeSec[2] == 0x14 and timeSec[3] == 0x08 and timeSec[4] == 0x03)
+    check("affordability: modeled B/A convoy payout", payA == 34000 and payB == 27000 and convoyPay == 30500)
+
     local order = {0, 1, 8, 10, 2, 3, 6, 4, 5}
     local canF20, canF14, canYF23, canEfreet = 0, 0, 0, 0
     local minFinal, maxFinal, sumConvoys = 1e9, 0, 0
@@ -357,10 +413,10 @@ run(function()
         local ae = idx - 1
         cash = cash + stagePay[st] + 15000 - 10000
         r = xs16(r)
-        local thr = (ae < 3) and 192 or ((ae < 6) and 154 or 115)
+        local thr = (ae < 3) and thrE or ((ae < 6) and thrM or thrL)
         if (r & 0xFF) < thr then
           convoys = convoys + 1
-          cash = cash + 34000
+          cash = cash + convoyPay
         end
         if (not boughtF20) and idx <= 3 and cash >= pF20 then
           cash = cash - pF20; boughtF20 = true

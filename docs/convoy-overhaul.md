@@ -209,7 +209,7 @@ Applies strictly when CONVOY = ENHANCED ($7EF837 = 2). SKIP (0) and STANDARD (1)
   - $83:F9F1 allocates an enemy bullet slot ($1AC0-$1FC0); $83:FD6C computes the exact 32-direction aim angle from ($20,$22) to ($24,$26); $82:98DC drives the stock enemy projectile.
 
 ### What Changes in CONVOY = ENHANCED
-1. **Non-guaranteed appearance ($84:D410 -> cv_map_spawn_roll)**: rolls rand8 from cv_rand16 (deterministic under !CV_FORCE = $A5 / !CV_FSEED) against campaign-weighted thresholds: **75.0%** early ($AE < 3), **60.2%** mid ($AE 3..5), **44.9%** late ($AE >= 6). Failed rolls withhold the convoy ($0F6A = $FF, $0F24 |= $40) until the next map turn.
+1. **Non-guaranteed appearance ($84:D410 -> cv_map_spawn_roll)**: rolls rand8 from cv_rand16 (deterministic under !CV_FORCE = $A5 / !CV_FSEED) against campaign-weighted thresholds: **71.9%** early ($AE < 3), **57.0%** mid ($AE 3..5), **41.8%** late ($AE >= 6). Failed rolls withhold the convoy ($0F6A = $FF, $0F24 |= $40) until the next map turn.
 2. **Enemy Resupplied consequence (!CV_RESUP = $7EF9F6)**:
    - Triggered by: uncontested map convoy arrival ($84:D4AE), EX clock timeout ($84:C668), Fleeing Convoy 0-kill escape, or ENHANCED Hold-SELECT skip/map-destroy.
    - Effect on the next non-EX stage ($83:FA63 -> cv_enemy_scale): every spawned enemy gets **+25% HP (min +1, cap $FF)** and **+1 collision/bullet damage (cap $0F)**.
@@ -220,7 +220,7 @@ Applies strictly when CONVOY = ENHANCED ($7EF837 = 2). SKIP (0) and STANDARD (1)
    - Stock EX turrets ($16C0/$1700) fire ~50% faster; live cargo trucks ($1500/$1540/$1580) fire aimed anti-air shots every 55 frames; Escort gunship ($1740) fires aimed shots every 38 frames.
 4. **Harder variants & higher high-rank payouts**:
    - Early ($AE < 4): 25% Canyon, 37.5% Fleeing, 25% Night, 12.5% Escort. Late ($AE >= 4): 12.5% Fleeing, 25% Night, 37.5% Escort, 25% Air.
-   - Rank-tier payout bonuses (!CV_BRANK): **S +$15,000**, **A +$10,000**, **B +$4,000**, **C/D $0** (on top of component bonuses and $20k base -> S rank pays ~$47k-$55k).
+   - Rank-tier payout bonuses (!CV_BRANK): **S +$10,000**, **A +$6,000**, **B +$2,000**, **C/D $0** (on top of component bonuses and $20k base -> S rank pays ~$41k-$49k). Time bonuses for >=20s / >=14s / >=8s / >=3s remaining are $5,000 / $3,000 / $2,000 / $1,000.
 5. **No free skip money in ENHANCED**:
    - In-mission Hold-SELECT skip ($8B:FFBF -> cv_skip_finish) and overworld map Hold-SELECT destroy (mc_pay_mode in $9D:F660+) pay **$0 (NO BONUS)** and set !CV_RESUP = 1. Both remain unchanged (+$20,000, no penalty) in SKIP and STANDARD.
 6. **INF CASH default -> OFF**:
@@ -235,9 +235,12 @@ Applies strictly when CONVOY = ENHANCED ($7EF837 = 2). SKIP (0) and STANDARD (1)
 | $7EF9F9 | !CV_TRK_FCD | Cargo truck aimed-shot fire cooldown (frames) |
 | $7EF9FA | !CV_RESUP_C | Cumulative Enemy Resupplied count (sat $FF) |
 | $7EF9FB | !CV_ESC_FCD | Escort gunship aimed-shot fire cooldown (frames) |
-| $7EF9FC-$7EF9FD | !CV_BRANK | 16-bit BCD rank-tier bonus ($0150/$0100/$0040/$0000) |
+| $7EF9FC-$7EF9FD | !CV_BRANK | 16-bit BCD rank-tier bonus ($0100/$0060/$0020/$0000) |
 | $7EF9FE | !CV_RESWAS | 1 if just-cleared non-EX stage was resupplied (Saki debrief) |
 | $7EF9FF | !CV_TRK_NXT | Rotating truck index (0..2) for aimed anti-air shots |
 
 ### Tunables (asm/convoy.asm)
 All tunables live in one commented constants block at the top of asm/convoy.asm: !CV_APP_EARLY/MID/LATE, !CV_EX_CLOCK, !CV_EX_EXTRA_DMG, !CV_TURRET_ACCEL, !CV_TRK_FIRE_CD, !CV_ESC_FIRE_CD, !CV_BULLET_SPD, !CV_RESUP_HP_SH, !CV_RESUP_DMG, !CV_BRANK_S..D, and !CV_T4..T1_SEC/PAY.
+
+### Tighter economy tuning
+Rank bonuses S/A/B were reduced from $15k/$10k/$4k to $10k/$6k/$2k. The top two time bonuses dropped from $6k/$4k to $5k/$3k. Map appearance thresholds dropped from 192/154/115 to 184/146/107 (out of 256). Lethality and the resupplied penalty are unchanged. The affordability test decodes these values from the running ROM and models a convoy as the average of representative A ($34,000) and B ($27,000) clears, i.e. $30,500 (previously $34,000).
